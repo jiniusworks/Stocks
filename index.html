@@ -16,6 +16,7 @@
       --green-bg: rgba(16, 185, 129, 0.18);
       --green-fg: #34d399;
       --red-fg: #f87171;
+      --warn-fg: #fbbf24;
     }
     body.light {
       --bg: #f4f7fb;
@@ -28,6 +29,7 @@
       --green-bg: rgba(16, 185, 129, 0.16);
       --green-fg: #047857;
       --red-fg: #b91c1c;
+      --warn-fg: #b45309;
     }
     * { box-sizing: border-box; }
     body {
@@ -35,6 +37,7 @@
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
+      font-size: 12px;
     }
     header {
       position: sticky;
@@ -42,35 +45,54 @@
       z-index: 20;
       background: var(--panel);
       border-bottom: 1px solid var(--border);
-      padding: 12px 16px;
+      padding: 8px 10px;
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 6px;
       align-items: center;
       justify-content: space-between;
     }
-    .title-wrap { display: flex; flex-direction: column; gap: 2px; }
-    h1 { margin: 0; font-size: 18px; }
-    .meta { font-size: 12px; color: var(--muted); }
-    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    h1 { margin: 0; font-size: 15px; line-height: 1.2; }
+    .meta { font-size: 11px; color: var(--muted); }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      width: 100%;
+    }
+    @media (min-width: 768px) {
+      .controls { width: auto; }
+    }
     input, select, button {
       background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 7px 10px;
-      font-size: 13px;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
     }
+    input[type="search"] { flex: 1 1 130px; min-width: 110px; }
+    input[type="number"] { width: 105px; }
     button { cursor: pointer; }
     button:hover { border-color: var(--accent); }
-    .caps { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 16px; }
+
+    .chips {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      padding: 7px 10px;
+      scrollbar-width: none;
+    }
+    .chips::-webkit-scrollbar { display: none; }
     .chip {
+      flex: 0 0 auto;
       border: 1px solid var(--border);
       background: var(--panel);
       color: var(--muted);
       border-radius: 999px;
-      padding: 5px 12px;
-      font-size: 12px;
+      padding: 4px 10px;
+      font-size: 11.5px;
       cursor: pointer;
     }
     .chip.active {
@@ -79,26 +101,29 @@
       border-color: var(--accent);
       font-weight: 600;
     }
+
     .table-wrap {
-      margin: 0 16px 24px;
+      margin: 0 10px 14px;
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 10px;
       overflow: auto;
-      max-height: calc(100vh - 175px);
+      max-height: calc(100vh - 145px);
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12.5px;
+      font-size: 11.5px;
       font-variant-numeric: tabular-nums;
     }
     th, td {
-      padding: 8px 10px;
+      padding: 6px 7px;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
       text-align: right;
     }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover td { background: rgba(56, 189, 248, 0.08); }
     th:first-child, td:first-child {
       position: sticky;
       left: 0;
@@ -106,6 +131,9 @@
       background: var(--panel);
       text-align: left;
       border-right: 1px solid var(--border);
+      max-width: 130px;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     thead th {
       position: sticky;
@@ -123,37 +151,95 @@
     }
     .pos { color: var(--green-fg); }
     .neg { color: var(--red-fg); }
-    .muted { color: var(--muted); font-size: 11px; }
+    .muted { color: var(--muted); font-size: 10px; }
+
+    /* Insight Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 12, 0.65);
+      display: none;
+      justify-content: flex-end;
+      z-index: 50;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer {
+      width: 100%;
+      max-width: 520px;
+      height: 100%;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .drawer-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .reco-badge {
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 12px;
+      border: 1px solid currentColor;
+    }
+    .reco-buy { color: var(--green-fg); background: var(--green-bg); }
+    .reco-watch { color: var(--warn-fg); background: rgba(251, 191, 36, 0.14); }
+    .reco-avoid { color: var(--red-fg); background: rgba(248, 113, 113, 0.14); }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .kpi {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+    .kpi .k { font-size: 10.5px; color: var(--muted); }
+    .kpi .v { font-size: 13.5px; font-weight: 600; margin-top: 2px; }
+    .fy-bars { display: flex; flex-direction: column; gap: 6px; }
+    .fy-row { display: grid; grid-template-columns: 46px 1fr 62px; gap: 8px; align-items: center; }
+    .bar-track { height: 8px; background: var(--panel-2); border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; }
   </style>
 </head>
 <body>
   <header>
-    <div class="title-wrap">
+    <div>
       <h1>NiftyPulse Screener</h1>
       <div class="meta" id="statusText">Loading stocks.json…</div>
     </div>
     <div class="controls">
-      <input id="searchInput" type="search" placeholder="Search symbol / name" />
+      <input id="searchInput" type="search" placeholder="Symbol / name" />
       <select id="sectorFilter"><option value="">All Sectors</option></select>
-      <input id="upsideMin" type="number" step="1" placeholder="Min % Upside" style="width:125px" />
-      <button id="exportBtn" type="button">Export CSV</button>
+      <input id="upsideMin" type="number" step="1" placeholder="Min % 52W Up" />
+      <button id="exportBtn" type="button">CSV</button>
       <button id="themeBtn" type="button">Theme</button>
     </div>
   </header>
 
-  <div class="caps" id="capChips">
-    <button class="chip active" data-cap="">All Caps</button>
+  <div class="chips" id="capChips">
+    <button class="chip active" data-cap="">All (1-1000)</button>
     <button class="chip" data-cap="Large Cap">Large Cap</button>
     <button class="chip" data-cap="Mid Cap">Mid Cap</button>
     <button class="chip" data-cap="Small Cap">Small Cap</button>
-    <button class="chip" data-cap="Micro Cap">Micro Cap</button>
+    <button class="chip" data-cap="Micro Cap">Micro Cap (501-1000)</button>
   </div>
 
   <div class="table-wrap">
     <table>
       <thead>
         <tr>
-          <th data-key="symbol">Stock</th>
+          <th data-key="rank">Stock</th>
           <th data-key="cap">Cap</th>
           <th data-key="sector">Sector</th>
           <th data-key="cmp">CMP</th>
@@ -162,9 +248,10 @@
           <th data-key="dma100">100 DMA</th>
           <th data-key="dma200">200 DMA</th>
           <th data-key="high52w">52W High</th>
-          <th data-key="upsidePct">% Upside</th>
-          <th data-key="volume">Volume</th>
-          <th data-key="volRatio20d">Vol / 20D</th>
+          <th data-key="ath">ATH</th>
+          <th data-key="upside52w">% Up 52W</th>
+          <th data-key="volume">Vol</th>
+          <th data-key="volRatio20d">Vol/20D</th>
           <th data-key="pe">PE</th>
           <th data-key="ret1m">1M %</th>
           <th data-key="ret3m">3M %</th>
@@ -172,30 +259,78 @@
           <th data-key="ret1y">1Y %</th>
           <th data-key="cagr3y">3Y CAGR</th>
           <th data-key="cagr5y">5Y CAGR</th>
-          <th data-key="fy24">FY24 %</th>
-          <th data-key="fy25">FY25 %</th>
-          <th data-key="fy26">FY26 %</th>
+          <th data-key="fy27">FY27</th>
+          <th data-key="fy26">FY26</th>
+          <th data-key="fy25">FY25</th>
+          <th data-key="fy24">FY24</th>
+          <th data-key="fy23">FY23</th>
+          <th data-key="fy22">FY22</th>
+          <th data-key="fy21">FY21</th>
+          <th data-key="fy20">FY20</th>
         </tr>
       </thead>
       <tbody id="tbody"></tbody>
     </table>
   </div>
 
+  <div class="drawer-backdrop" id="drawerBackdrop">
+    <aside class="drawer" id="drawer">
+      <div class="drawer-top">
+        <div>
+          <h2 id="dTitle" style="margin:0;font-size:18px;">—</h2>
+          <div class="meta" id="dSub">—</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <span class="reco-badge" id="dReco">—</span>
+          <button id="dClose" type="button">✕</button>
+        </div>
+      </div>
+      <div id="dRationale" class="kpi"></div>
+      <div class="grid-2" id="dKpis"></div>
+      <div>
+        <div style="font-weight:700;margin-bottom:6px;">FY Returns (Apr–Mar, Descending)</div>
+        <div class="fy-bars" id="dFyBars"></div>
+      </div>
+    </aside>
+  </div>
+
   <script>
+    const FY_KEYS = ["FY27", "FY26", "FY25", "FY24", "FY23", "FY22", "FY21", "FY20"];
     const fmtInInt = (v) => (v == null || Number.isNaN(Number(v))) ? "—" : Math.round(Number(v)).toLocaleString("en-IN");
     const fmtNum = (v) => (v == null || Number.isNaN(Number(v))) ? "—" : Number(v).toFixed(2);
     const fmtPct = (v) => (v == null || Number.isNaN(Number(v))) ? "—" : `${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(1)}%`;
 
     let allStocks = [];
     let selectedCap = "";
-    let sortKey = "symbol";
+    let sortKey = "rank";
     let sortAsc = true;
 
-    function getField(row, key) {
-      if (key === "fy24") return row.fyReturns?.FY24 ?? null;
-      if (key === "fy25") return row.fyReturns?.FY25 ?? null;
-      if (key === "fy26") return row.fyReturns?.FY26 ?? null;
-      return row[key];
+    function getUpside52w(r) {
+      if (typeof r.upside52wPct === "number") return r.upside52wPct;
+      if (typeof r.upsidePct === "number") return r.upsidePct;
+      if (r.cmp > 0 && r.high52w > 0) return Number((((r.high52w - r.cmp) / r.cmp) * 100).toFixed(2));
+      return null;
+    }
+
+    function getAth(r) {
+      if (typeof r.ath === "number") return r.ath;
+      return r.high52w ?? null;
+    }
+
+    function getEffectiveCap(r, idx) {
+      const rank = r.rank ?? (idx + 1);
+      if (rank > 500) return "Micro Cap";
+      if (r.cap) return r.cap;
+      if (rank <= 100) return "Large Cap";
+      if (rank <= 250) return "Mid Cap";
+      return "Small Cap";
+    }
+
+    function getField(r, key) {
+      if (key === "upside52w") return getUpside52w(r);
+      if (key === "ath") return getAth(r);
+      if (key.startsWith("fy")) return r.fyReturns?.[key.toUpperCase()] ?? null;
+      return r[key];
     }
 
     function pctClass(v) {
@@ -208,6 +343,71 @@
       return `<td class="${isAbove ? "dma-above" : ""}">${fmtNum(dma)}</td>`;
     }
 
+    function buildInsight(r) {
+      let score = 0;
+      const notes = [];
+      const above20 = r.aboveDma20 ?? (r.cmp > r.dma20);
+      const above50 = r.aboveDma50 ?? (r.dma50 != null && r.cmp > r.dma50);
+      const above100 = r.aboveDma100 ?? (r.dma100 != null && r.cmp > r.dma100);
+      const above200 = r.aboveDma200 ?? (r.dma200 != null && r.cmp > r.dma200);
+      const dmaCount = [above20, above50, above100, above200].filter(Boolean).length;
+
+      if (dmaCount >= 3) { score += 2; notes.push(`Strong trend (${dmaCount}/4 DMAs above CMP)`); }
+      else if (dmaCount <= 1) { score -= 2; notes.push(`Weak trend (${dmaCount}/4 DMAs above CMP)`); }
+
+      if ((r.volRatio20d ?? 0) >= 1.5) { score += 1; notes.push(`Volume surge (${r.volRatio20d}x 20D avg)`); }
+      if ((r.cagr5y ?? r.cagr3y ?? 0) >= 15) { score += 1; notes.push(`Healthy compounding (${fmtPct(r.cagr5y ?? r.cagr3y)})`); }
+      if (r.pe != null && r.pe > 0 && r.pe <= 28) { score += 1; notes.push(`Reasonable PE (${r.pe}x)`); }
+      if (r.pe != null && r.pe > 65) { score -= 1; notes.push(`Rich valuation (PE ${r.pe}x)`); }
+
+      let label = "WATCH", cls = "reco-watch";
+      if (score >= 3) { label = "ACCUMULATE"; cls = "reco-buy"; }
+      else if (score <= -2) { label = "AVOID / CAUTION"; cls = "reco-avoid"; }
+      return { label, cls, summary: notes.join(" • ") || "Mixed technical/valuation signals." };
+    }
+
+    function openDrawer(r) {
+      const ins = buildInsight(r);
+      document.getElementById("dTitle").textContent = `${r.symbol} — ₹${fmtNum(r.cmp)}`;
+      document.getElementById("dSub").textContent = `${r.name || ""} • ${r._cap} • ${r.sector || ""} • Rank #${r.rank ?? "—"}`;
+      const badge = document.getElementById("dReco");
+      badge.textContent = ins.label;
+      badge.className = `reco-badge ${ins.cls}`;
+      document.getElementById("dRationale").innerHTML = `<strong>Insight Reco:</strong> ${ins.summary}`;
+
+      const ath = getAth(r);
+      const up52 = getUpside52w(r);
+      const kpis = [
+        ["20 / 50 DMA", `${fmtNum(r.dma20)} / ${fmtNum(r.dma50)}`],
+        ["100 / 200 DMA", `${fmtNum(r.dma100)} / ${fmtNum(r.dma200)}`],
+        ["52W High / ATH", `${fmtNum(r.high52w)} / ${fmtNum(ath)}`],
+        ["% Up to 52W High", fmtPct(up52)],
+        ["Volume / Vol Ratio", `${fmtInInt(r.volume)} (${r.volRatio20d ?? "—"}x)`],
+        ["PE / 1Y Return", `${r.pe ?? "—"} / ${fmtPct(r.ret1y)}`],
+        ["3Y CAGR", fmtPct(r.cagr3y)],
+        ["5Y CAGR", fmtPct(r.cagr5y)],
+      ];
+      document.getElementById("dKpis").innerHTML = kpis.map(([k, v]) =>
+        `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`
+      ).join("");
+
+      const fy = r.fyReturns || {};
+      document.getElementById("dFyBars").innerHTML = FY_KEYS.map((k) => {
+        const val = fy[k];
+        const width = val == null ? 0 : Math.min(100, Math.abs(Number(val)));
+        const color = val == null ? "transparent" : (Number(val) >= 0 ? "var(--green-fg)" : "var(--red-fg)");
+        return `
+          <div class="fy-row">
+            <span>${k}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${width}%;background:${color};"></div></div>
+            <span class="${pctClass(val)}" style="text-align:right;">${fmtPct(val)}</span>
+          </div>
+        `;
+      }).join("");
+
+      document.getElementById("drawerBackdrop").classList.add("open");
+    }
+
     function render() {
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
       const sector = document.getElementById("sectorFilter").value;
@@ -215,9 +415,10 @@
 
       const rows = allStocks
         .filter((r) => {
-          if (selectedCap && r.cap !== selectedCap) return false;
+          if (selectedCap && r._cap !== selectedCap) return false;
           if (sector && r.sector !== sector) return false;
-          if (!Number.isNaN(minUpside) && (r.upsidePct == null || r.upsidePct < minUpside)) return false;
+          const up = getUpside52w(r);
+          if (!Number.isNaN(minUpside) && (up == null || up < minUpside)) return false;
           if (q && !`${r.symbol} ${r.name}`.toLowerCase().includes(q)) return false;
           return true;
         })
@@ -234,14 +435,18 @@
         });
 
       const tbody = document.getElementById("tbody");
-      tbody.innerHTML = rows.map((r) => {
-        const fy24 = r.fyReturns?.FY24 ?? null;
-        const fy25 = r.fyReturns?.FY25 ?? null;
-        const fy26 = r.fyReturns?.FY26 ?? null;
+      tbody.innerHTML = rows.map((r, i) => {
+        const up52 = getUpside52w(r);
+        const ath = getAth(r);
+        const fyCells = FY_KEYS.map((k) => {
+          const v = r.fyReturns?.[k] ?? null;
+          return `<td class="${pctClass(v)}">${fmtPct(v)}</td>`;
+        }).join("");
+
         return `
-          <tr>
-            <td><strong>${r.symbol}</strong><div class="muted">${r.name || ""}</div></td>
-            <td>${r.cap || "—"}</td>
+          <tr data-idx="${i}">
+            <td><strong>${r.symbol}</strong><div class="muted">#${r.rank ?? "—"} ${r.name || ""}</div></td>
+            <td>${r._cap}</td>
             <td>${r.sector || "—"}</td>
             <td><strong>${fmtNum(r.cmp)}</strong></td>
             ${dmaCell(r.cmp, r.dma20, r.aboveDma20)}
@@ -249,7 +454,8 @@
             ${dmaCell(r.cmp, r.dma100, r.aboveDma100)}
             ${dmaCell(r.cmp, r.dma200, r.aboveDma200)}
             <td>${fmtNum(r.high52w)}</td>
-            <td class="${pctClass(r.upsidePct)}">${fmtPct(r.upsidePct)}</td>
+            <td>${fmtNum(ath)}</td>
+            <td class="${pctClass(up52)}">${fmtPct(up52)}</td>
             <td>${fmtInInt(r.volume)}</td>
             <td>${r.volRatio20d != null ? `${Number(r.volRatio20d).toFixed(2)}x` : "—"}</td>
             <td>${r.pe != null ? Number(r.pe).toFixed(1) : "—"}</td>
@@ -259,15 +465,21 @@
             <td class="${pctClass(r.ret1y)}">${fmtPct(r.ret1y)}</td>
             <td class="${pctClass(r.cagr3y)}">${fmtPct(r.cagr3y)}</td>
             <td class="${pctClass(r.cagr5y)}">${fmtPct(r.cagr5y)}</td>
-            <td class="${pctClass(fy24)}">${fmtPct(fy24)}</td>
-            <td class="${pctClass(fy25)}">${fmtPct(fy25)}</td>
-            <td class="${pctClass(fy26)}">${fmtPct(fy26)}</td>
+            ${fyCells}
           </tr>
         `;
       }).join("");
 
+      Array.from(tbody.querySelectorAll("tr")).forEach((tr, idx) => {
+        tr.addEventListener("click", () => openDrawer(rows[idx]));
+      });
+
+      const base = `${fmtInInt(rows.length)} / ${fmtInInt(allStocks.length)} stocks • Green = CMP > DMA`;
+      document.getElementById("statusText").dataset.base = base;
       document.getElementById("statusText").textContent =
-        `${fmtInInt(rows.length)} / ${fmtInInt(allStocks.length)} stocks shown • Green = CMP > DMA`;
+        document.getElementById("statusText").dataset.ist
+          ? `${base} • ${document.getElementById("statusText").dataset.ist}`
+          : base;
     }
 
     async function init() {
@@ -275,7 +487,11 @@
         const res = await fetch(`./data/stocks.json?t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const payload = await res.json();
-        allStocks = Array.isArray(payload.stocks) ? payload.stocks : [];
+        allStocks = (Array.isArray(payload.stocks) ? payload.stocks : []).map((r, i) => ({
+          ...r,
+          rank: r.rank ?? (i + 1),
+          _cap: getEffectiveCap(r, i),
+        }));
 
         const sectors = [...new Set(allStocks.map((s) => s.sector).filter(Boolean))].sort();
         const sel = document.getElementById("sectorFilter");
@@ -286,13 +502,13 @@
           sel.appendChild(opt);
         });
 
-        const updatedIst = payload.updatedAtUtc
-          ? new Date(payload.updatedAtUtc).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
-          : "unknown";
+        if (payload.updatedAtUtc) {
+          const ist = new Date(payload.updatedAtUtc).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+          document.getElementById("statusText").dataset.ist = `${ist} IST`;
+        }
         render();
-        document.getElementById("statusText").textContent += ` • Updated: ${updatedIst} IST`;
       } catch (err) {
-        document.getElementById("statusText").textContent = `Failed to load data/stocks.json: ${err.message}`;
+        document.getElementById("statusText").textContent = `Load error: ${err.message}`;
       }
     }
 
@@ -309,7 +525,7 @@
       th.addEventListener("click", () => {
         const k = th.dataset.key;
         if (sortKey === k) sortAsc = !sortAsc;
-        else { sortKey = k; sortAsc = k === "symbol"; }
+        else { sortKey = k; sortAsc = k === "rank"; }
         render();
       });
     });
@@ -319,14 +535,16 @@
       document.getElementById(id).addEventListener("change", render);
     });
 
-    document.getElementById("themeBtn").addEventListener("click", () => {
-      document.body.classList.toggle("light");
+    document.getElementById("themeBtn").addEventListener("click", () => document.body.classList.toggle("light"));
+    document.getElementById("dClose").addEventListener("click", () => document.getElementById("drawerBackdrop").classList.remove("open"));
+    document.getElementById("drawerBackdrop").addEventListener("click", (e) => {
+      if (e.target.id === "drawerBackdrop") e.currentTarget.classList.remove("open");
     });
 
     document.getElementById("exportBtn").addEventListener("click", () => {
-      const headers = ["symbol","cap","sector","cmp","dma20","dma50","dma100","dma200","high52w","upsidePct","volume","volRatio20d","pe","ret1m","ret3m","ret6m","ret1y","cagr3y","cagr5y","fy24","fy25","fy26"];
-      const lines = [headers.join(",")].concat(
-        allStocks.map((r) => headers.map((h) => JSON.stringify(getField(r, h) ?? "")).join(","))
+      const cols = ["rank","symbol","_cap","sector","cmp","dma20","dma50","dma100","dma200","high52w","ath","upside52w","volume","volRatio20d","pe","ret1m","ret3m","ret6m","ret1y","cagr3y","cagr5y","fy27","fy26","fy25","fy24","fy23","fy22","fy21","fy20"];
+      const lines = [cols.join(",")].concat(
+        allStocks.map((r) => cols.map((c) => JSON.stringify(getField(r, c) ?? "")).join(","))
       );
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
       const a = document.createElement("a");
