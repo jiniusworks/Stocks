@@ -19,7 +19,7 @@ NSE_URLS = [
 ]
 
 
-def cap_bucket(rank: int) -> str:
+def cap_bucket_by_rank(rank: int) -> str:
     if rank <= 100:
         return "Large Cap"
     if rank <= 250:
@@ -50,10 +50,7 @@ def fetch_nse_universe(limit: int = 1000) -> list[dict]:
                 (c for c in ["Company Name", "NAME OF COMPANY", "name"] if c in df.columns),
                 sym_col,
             )
-            sec_col = next(
-                (c for c in ["Industry", "SECTOR", "Sector"] if c in df.columns),
-                None,
-            )
+            sec_col = next((c for c in ["Industry", "SECTOR", "Sector"] if c in df.columns), None)
             for _, r in df.iterrows():
                 sym = str(r.get(sym_col, "")).strip().upper()
                 if not sym or sym in seen or len(sym) > 20:
@@ -88,12 +85,7 @@ def fetch_nse_universe(limit: int = 1000) -> list[dict]:
             rows.append({"symbol": sym, "ticker": f"{sym}.NS", "name": name, "sector": sector})
             seen.add(sym)
 
-    trimmed = rows[:limit]
-    for idx, item in enumerate(trimmed):
-        rank = idx + 1
-        item["rank"] = rank
-        item["cap"] = cap_bucket(rank)
-    return trimmed
+    return rows[:limit]
 
 
 def safe_pct(new_val: float | None, old_val: float | None) -> float | None:
@@ -152,20 +144,16 @@ def extract_series(data: pd.DataFrame, ticker: str, batch_len: int) -> tuple[pd.
     return close, vol
 
 
-def fetch_pe_batch_yahoo(tickers: list[str]) -> dict[str, float | None]:
-    pe_map: dict[str, float | None] = {}
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "application/json",
-    }
+def fetch_fundamentals_batch_yahoo(tickers: list[str]) -> dict[str, dict[str, float | None]]:
+    out: dict[str, dict[str, float | None]] = {}
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
     chunk_size = 50
     for i in range(0, len(tickers), chunk_size):
         chunk = tickers[i : i + chunk_size]
         try:
-            url = "https://query1.finance.yahoo.com/v7/finance/quote"
             resp = requests.get(
-                url,
-                params={"symbols": ",".join(chunk), "fields": "trailingPE"},
+                "https://query1.finance.yahoo.com/v7/finance/quote",
+                params={"symbols": ",".join(chunk), "fields": "trailingPE,marketCap"},
                 headers=headers,
                 timeout=15,
             )
@@ -173,37 +161,52 @@ def fetch_pe_batch_yahoo(tickers: list[str]) -> dict[str, float | None]:
                 results = resp.json().get("quoteResponse", {}).get("result", [])
                 for item in results:
                     sym = item.get("symbol")
+                    if not sym:
+                        continue
                     pe = item.get("trailingPE")
-                    if sym and isinstance(pe, (int, float)) and not math.isnan(pe) and pe > 0:
-                        pe_map[sym] = round(float(pe), 2)
+                    mcap = item.get("marketCap")
+                    out[sym] = {
+                        "pe": round(float(pe), 2) if isinstance(pe, (int, float)) and not math.isnan(pe) and pe > 0 else None,
+                        "mcapCr": round(float(mcap) / 1e7, 2) if isinstance(mcap, (int, float)) and not math.isnan(mcap) and mcap > 0 else None,
+                    }
         except Exception:
             pass
-    return pe_map
+    return out
 
 
-def fetch_pe_fallback_tickers(missing: list[str], max_workers: int = 8) -> dict[str, float | None]:
-    out: dict[str, float | None] = {}
+def fetch_fundamentals_fallback(missing: list[str], max_workers: int = 8) -> dict[str, dict[str, float | None]]:
+    out: dict[str, dict[str, float | None]] = {}
 
-    def one(t: str) -> tuple[str, float | None]:
+    def one(t: str) -> tuple[str, dict[str, float | None]]:
+        pe_val = None
+        mcap_cr = None
         try:
-            info = yf.Ticker(t).info or {}
+            tk = yf.Ticker(t)
+            fi = tk.fast_info
+            f_mcap = getattr(fi, "market_cap", None)
+            if isinstance(f_mcap, (int, float)) and not math.isnan(f_mcap) and f_mcap > 0:
+                mcap_cr = round(float(f_mcap) / 1e7, 2)
+            info = tk.info or {}
             pe = info.get("trailingPE") or info.get("forwardPE")
             if isinstance(pe, (int, float)) and not math.isnan(pe) and pe > 0:
-                return t, round(float(pe), 2)
+                pe_val = round(float(pe), 2)
+            if mcap_cr is None:
+                i_mcap = info.get("marketCap")
+                if isinstance(i_mcap, (int, float)) and not math.isnan(i_mcap) and i_mcap > 0:
+                    mcap_cr = round(float(i_mcap) / 1e7, 2)
         except Exception:
             pass
-        return t, None
+        return t, {"pe": pe_val, "mcapCr": mcap_cr}
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = {pool.submit(one, t): t for t in missing}
         for f in as_completed(futs):
-            t, pe = f.result()
-            if pe is not None:
-                out[t] = pe
+            t, res = f.result()
+            out[t] = res
     return out
 
 
-def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, pe: float | None) -> dict | None:
+def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, fund: dict[str, float | None]) -> dict | None:
     if len(close) < 20:
         return None
 
@@ -215,7 +218,6 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, pe: float |
     high_52w = float(close.tail(252).max())
     ath = float(close.max())
 
-    # Volume / 20D Avg using prior 20 non-zero trading sessions
     latest_vol = int(volume.iloc[-1]) if len(volume) else 0
     active_vol = volume[volume > 0]
     prior_20_vol = active_vol.iloc[-21:-1] if len(active_vol) >= 21 else active_vol.iloc[:-1]
@@ -232,14 +234,10 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, pe: float |
     px_3y = close_on_or_before(close, last_dt - pd.DateOffset(years=3))
     px_5y = close_on_or_before(close, last_dt - pd.DateOffset(years=5))
 
-    # Apr-Mar financial year returns from FY20 to FY27 (descending)
     fy_marks = {y: close_on_or_before(close, pd.Timestamp(f"{y}-03-31")) for y in range(2019, 2028)}
     fy_returns: dict[str, float | None] = {}
-
-    # FY27 till date (Apr 2026 -> CMP)
     if fy_marks.get(2026):
         fy_returns["FY27"] = safe_pct(cmp, fy_marks[2026])
-
     for fy_end in range(2026, 2019, -1):
         label = f"FY{str(fy_end)[-2:]}"
         start_px = fy_marks.get(fy_end - 1)
@@ -252,6 +250,7 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, pe: float |
 
     return {
         **meta,
+        "mcapCr": fund.get("mcapCr"),
         "cmp": round(cmp, 2),
         "dma20": round(dma_20, 2),
         "dma50": round(dma_50, 2) if dma_50 is not None else None,
@@ -269,7 +268,7 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, pe: float |
         "volume": latest_vol,
         "avgVol20d": int(round(avg_vol_20)) if avg_vol_20 > 0 else None,
         "volRatio20d": vol_ratio,
-        "pe": pe,
+        "pe": fund.get("pe"),
         "ret1m": lookback_return(30),
         "ret3m": lookback_return(91),
         "ret6m": lookback_return(182),
@@ -285,10 +284,16 @@ def main() -> None:
     tickers = [u["ticker"] for u in universe]
     meta_by_ticker = {u["ticker"]: u for u in universe}
 
-    pe_map = fetch_pe_batch_yahoo(tickers)
-    missing_pe = [t for t in tickers[:400] if t not in pe_map]
-    if missing_pe:
-        pe_map.update(fetch_pe_fallback_tickers(missing_pe, max_workers=8))
+    fund_map = fetch_fundamentals_batch_yahoo(tickers)
+    missing = [t for t in tickers[:500] if t not in fund_map or fund_map[t].get("mcapCr") is None]
+    if missing:
+        fb = fetch_fundamentals_fallback(missing, max_workers=8)
+        for t, vals in fb.items():
+            cur = fund_map.setdefault(t, {"pe": None, "mcapCr": None})
+            if vals.get("pe") is not None:
+                cur["pe"] = vals["pe"]
+            if vals.get("mcapCr") is not None:
+                cur["mcapCr"] = vals["mcapCr"]
 
     batch_size = 100
     records: list[dict] = []
@@ -307,12 +312,19 @@ def main() -> None:
         for t in batch:
             try:
                 close, vol = extract_series(data, t, len(batch))
-                rec = compute_metrics(meta_by_ticker[t], close, vol, pe=pe_map.get(t))
+                rec = compute_metrics(meta_by_ticker[t], close, vol, fund_map.get(t, {}))
                 if rec:
                     records.append(rec)
             except Exception:
                 continue
         time.sleep(1.5)
+
+    # Sort descending by Market Cap (in crores), then assign MCap-based rank & cap bucket
+    records.sort(key=lambda r: (r.get("mcapCr") is not None, r.get("mcapCr") or -1), reverse=True)
+    for idx, rec in enumerate(records):
+        rank = idx + 1
+        rec["rank"] = rank
+        rec["cap"] = cap_bucket_by_rank(rank)
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = {
