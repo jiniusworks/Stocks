@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NiftyPulse Screener</title>
+  <style>
+    :root {
+      --bg: #0b1017;
+      --panel: #121a26;
+      --panel-2: #182232;
+      --text: #e6edf6;
+      --muted: #8fa1b8;
+      --border: #253449;
+      --accent: #38bdf8;
+      --green-bg: rgba(16, 185, 129, 0.18);
+      --green-fg: #34d399;
+      --red-fg: #f87171;
+    }
+    body.light {
+      --bg: #f4f7fb;
+      --panel: #ffffff;
+      --panel-2: #eef2f7;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #0284c7;
+      --green-bg: rgba(16, 185, 129, 0.16);
+      --green-fg: #047857;
+      --red-fg: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .title-wrap { display: flex; flex-direction: column; gap: 2px; }
+    h1 { margin: 0; font-size: 18px; }
+    .meta { font-size: 12px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, select, button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    .caps { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 16px; }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--accent);
+      color: #061018;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .table-wrap {
+      margin: 0 16px 24px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: auto;
+      max-height: calc(100vh - 175px);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      text-align: right;
+    }
+    th:first-child, td:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      background: var(--panel);
+      text-align: left;
+      border-right: 1px solid var(--border);
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      background: var(--panel-2);
+      cursor: pointer;
+      user-select: none;
+    }
+    thead th:first-child { z-index: 4; background: var(--panel-2); }
+    .dma-above {
+      background: var(--green-bg) !important;
+      color: var(--green-fg);
+      font-weight: 600;
+    }
+    .pos { color: var(--green-fg); }
+    .neg { color: var(--red-fg); }
+    .muted { color: var(--muted); font-size: 11px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-wrap">
+      <h1>NiftyPulse Screener</h1>
+      <div class="meta" id="statusText">Loading stocks.json…</div>
+    </div>
+    <div class="controls">
+      <input id="searchInput" type="search" placeholder="Search symbol / name" />
+      <select id="sectorFilter"><option value="">All Sectors</option></select>
+      <input id="upsideMin" type="number" step="1" placeholder="Min % Upside" style="width:125px" />
+      <button id="exportBtn" type="button">Export CSV</button>
+      <button id="themeBtn" type="button">Theme</button>
+    </div>
+  </header>
+
+  <div class="caps" id="capChips">
+    <button class="chip active" data-cap="">All Caps</button>
+    <button class="chip" data-cap="Large Cap">Large Cap</button>
+    <button class="chip" data-cap="Mid Cap">Mid Cap</button>
+    <button class="chip" data-cap="Small Cap">Small Cap</button>
+    <button class="chip" data-cap="Micro Cap">Micro Cap</button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th data-key="symbol">Stock</th>
+          <th data-key="cap">Cap</th>
+          <th data-key="sector">Sector</th>
+          <th data-key="cmp">CMP</th>
+          <th data-key="dma20">20 DMA</th>
+          <th data-key="dma50">50 DMA</th>
+          <th data-key="dma100">100 DMA</th>
+          <th data-key="dma200">200 DMA</th>
+          <th data-key="high52w">52W High</th>
+          <th data-key="upsidePct">% Upside</th>
+          <th data-key="volume">Volume</th>
+          <th data-key="volRatio20d">Vol / 20D</th>
+          <th data-key="pe">PE</th>
+          <th data-key="ret1m">1M %</th>
+          <th data-key="ret3m">3M %</th>
+          <th data-key="ret6m">6M %</th>
+          <th data-key="ret1y">1Y %</th>
+          <th data-key="cagr3y">3Y CAGR</th>
+          <th data-key="cagr5y">5Y CAGR</th>
+          <th data-key="fy24">FY24 %</th>
+          <th data-key="fy25">FY25 %</th>
+          <th data-key="fy26">FY26 %</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const fmtInInt = (v) => (v == null || Number.isNaN(Number(v))) ? "—" : Math.round(Number(v)).toLocaleString("en-IN");
+    const fmtNum = (v) => (v == null || Number.isNaN(Number(v))) ? "—" : Number(v).toFixed(2);
+    const fmtPct = (v) => (v == null || Number.isNaN(Number(v))) ? "—" : `${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(1)}%`;
+
+    let allStocks = [];
+    let selectedCap = "";
+    let sortKey = "symbol";
+    let sortAsc = true;
+
+    function getField(row, key) {
+      if (key === "fy24") return row.fyReturns?.FY24 ?? null;
+      if (key === "fy25") return row.fyReturns?.FY25 ?? null;
+      if (key === "fy26") return row.fyReturns?.FY26 ?? null;
+      return row[key];
+    }
+
+    function pctClass(v) {
+      if (v == null || Number.isNaN(Number(v))) return "";
+      return Number(v) >= 0 ? "pos" : "neg";
+    }
+
+    function dmaCell(cmp, dma, aboveFlag) {
+      const isAbove = typeof aboveFlag === "boolean" ? aboveFlag : (cmp != null && dma != null && cmp > dma);
+      return `<td class="${isAbove ? "dma-above" : ""}">${fmtNum(dma)}</td>`;
+    }
+
+    function render() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const sector = document.getElementById("sectorFilter").value;
+      const minUpside = parseFloat(document.getElementById("upsideMin").value);
+
+      const rows = allStocks
+        .filter((r) => {
+          if (selectedCap && r.cap !== selectedCap) return false;
+          if (sector && r.sector !== sector) return false;
+          if (!Number.isNaN(minUpside) && (r.upsidePct == null || r.upsidePct < minUpside)) return false;
+          if (q && !`${r.symbol} ${r.name}`.toLowerCase().includes(q)) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          const av = getField(a, sortKey);
+          const bv = getField(b, sortKey);
+          if (av == null && bv == null) return 0;
+          if (av == null) return 1;
+          if (bv == null) return -1;
+          if (typeof av === "string" || typeof bv === "string") {
+            return sortAsc ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av));
+          }
+          return sortAsc ? av - bv : bv - av;
+        });
+
+      const tbody = document.getElementById("tbody");
+      tbody.innerHTML = rows.map((r) => {
+        const fy24 = r.fyReturns?.FY24 ?? null;
+        const fy25 = r.fyReturns?.FY25 ?? null;
+        const fy26 = r.fyReturns?.FY26 ?? null;
+        return `
+          <tr>
+            <td><strong>${r.symbol}</strong><div class="muted">${r.name || ""}</div></td>
+            <td>${r.cap || "—"}</td>
+            <td>${r.sector || "—"}</td>
+            <td><strong>${fmtNum(r.cmp)}</strong></td>
+            ${dmaCell(r.cmp, r.dma20, r.aboveDma20)}
+            ${dmaCell(r.cmp, r.dma50, r.aboveDma50)}
+            ${dmaCell(r.cmp, r.dma100, r.aboveDma100)}
+            ${dmaCell(r.cmp, r.dma200, r.aboveDma200)}
+            <td>${fmtNum(r.high52w)}</td>
+            <td class="${pctClass(r.upsidePct)}">${fmtPct(r.upsidePct)}</td>
+            <td>${fmtInInt(r.volume)}</td>
+            <td>${r.volRatio20d != null ? `${Number(r.volRatio20d).toFixed(2)}x` : "—"}</td>
+            <td>${r.pe != null ? Number(r.pe).toFixed(1) : "—"}</td>
+            <td class="${pctClass(r.ret1m)}">${fmtPct(r.ret1m)}</td>
+            <td class="${pctClass(r.ret3m)}">${fmtPct(r.ret3m)}</td>
+            <td class="${pctClass(r.ret6m)}">${fmtPct(r.ret6m)}</td>
+            <td class="${pctClass(r.ret1y)}">${fmtPct(r.ret1y)}</td>
+            <td class="${pctClass(r.cagr3y)}">${fmtPct(r.cagr3y)}</td>
+            <td class="${pctClass(r.cagr5y)}">${fmtPct(r.cagr5y)}</td>
+            <td class="${pctClass(fy24)}">${fmtPct(fy24)}</td>
+            <td class="${pctClass(fy25)}">${fmtPct(fy25)}</td>
+            <td class="${pctClass(fy26)}">${fmtPct(fy26)}</td>
+          </tr>
+        `;
+      }).join("");
+
+      document.getElementById("statusText").textContent =
+        `${fmtInInt(rows.length)} / ${fmtInInt(allStocks.length)} stocks shown • Green = CMP > DMA`;
+    }
+
+    async function init() {
+      try {
+        const res = await fetch(`./data/stocks.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json();
+        allStocks = Array.isArray(payload.stocks) ? payload.stocks : [];
+
+        const sectors = [...new Set(allStocks.map((s) => s.sector).filter(Boolean))].sort();
+        const sel = document.getElementById("sectorFilter");
+        sectors.forEach((s) => {
+          const opt = document.createElement("option");
+          opt.value = s;
+          opt.textContent = s;
+          sel.appendChild(opt);
+        });
+
+        const updatedIst = payload.updatedAtUtc
+          ? new Date(payload.updatedAtUtc).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+          : "unknown";
+        render();
+        document.getElementById("statusText").textContent += ` • Updated: ${updatedIst} IST`;
+      } catch (err) {
+        document.getElementById("statusText").textContent = `Failed to load data/stocks.json: ${err.message}`;
+      }
+    }
+
+    document.getElementById("capChips").addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip");
+      if (!btn) return;
+      document.querySelectorAll("#capChips .chip").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      selectedCap = btn.dataset.cap;
+      render();
+    });
+
+    document.querySelectorAll("thead th").forEach((th) => {
+      th.addEventListener("click", () => {
+        const k = th.dataset.key;
+        if (sortKey === k) sortAsc = !sortAsc;
+        else { sortKey = k; sortAsc = k === "symbol"; }
+        render();
+      });
+    });
+
+    ["searchInput", "sectorFilter", "upsideMin"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", render);
+      document.getElementById(id).addEventListener("change", render);
+    });
+
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      document.body.classList.toggle("light");
+    });
+
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      const headers = ["symbol","cap","sector","cmp","dma20","dma50","dma100","dma200","high52w","upsidePct","volume","volRatio20d","pe","ret1m","ret3m","ret6m","ret1y","cagr3y","cagr5y","fy24","fy25","fy26"];
+      const lines = [headers.join(",")].concat(
+        allStocks.map((r) => headers.map((h) => JSON.stringify(getField(r, h) ?? "")).join(","))
+      );
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "niftypulse-stocks.csv";
+      a.click();
+    });
+
+    init();
+  </script>
+</body>
+</html>
