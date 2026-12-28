@@ -168,11 +168,8 @@ def fetch_fundamentals_batch_yahoo(tickers: list[str]) -> dict[str, dict[str, fl
                     out[sym] = {
                         "pe": round(float(pe), 2) if isinstance(pe, (int, float)) and not math.isnan(pe) and pe > 0 else None,
                         "mcapCr": round(float(mcap) / 1e7, 2) if isinstance(mcap, (int, float)) and not math.isnan(mcap) and mcap > 0 else None,
-<<<<<<< HEAD
                         "roe": None,
                         "roce": None,
-=======
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
                     }
         except Exception:
             pass
@@ -185,11 +182,8 @@ def fetch_fundamentals_fallback(missing: list[str], max_workers: int = 8) -> dic
     def one(t: str) -> tuple[str, dict[str, float | None]]:
         pe_val = None
         mcap_cr = None
-<<<<<<< HEAD
         roe_val = None
         roce_val = None
-=======
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
         try:
             tk = yf.Ticker(t)
             fi = tk.fast_info
@@ -204,7 +198,6 @@ def fetch_fundamentals_fallback(missing: list[str], max_workers: int = 8) -> dic
                 i_mcap = info.get("marketCap")
                 if isinstance(i_mcap, (int, float)) and not math.isnan(i_mcap) and i_mcap > 0:
                     mcap_cr = round(float(i_mcap) / 1e7, 2)
-<<<<<<< HEAD
             roe = info.get("returnOnEquity")
             if isinstance(roe, (int, float)) and not math.isnan(roe):
                 roe_val = round(float(roe) * 100 if abs(roe) <= 2 else float(roe), 2)
@@ -214,11 +207,6 @@ def fetch_fundamentals_fallback(missing: list[str], max_workers: int = 8) -> dic
         except Exception:
             pass
         return t, {"pe": pe_val, "mcapCr": mcap_cr, "roe": roe_val, "roce": roce_val}
-=======
-        except Exception:
-            pass
-        return t, {"pe": pe_val, "mcapCr": mcap_cr}
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = {pool.submit(one, t): t for t in missing}
@@ -270,8 +258,6 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, fund: dict[
     upside_52w = safe_pct(high_52w, cmp)
     upside_ath = safe_pct(ath, cmp)
 
-<<<<<<< HEAD
-    # Compact weekly/sampled history for user start-date charts
     sampled = close.iloc[::5]
     history = [
         [pd.Timestamp(dt).strftime("%Y-%m-%d"), round(float(px), 2)]
@@ -281,8 +267,6 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, fund: dict[
     if not history or history[-1][0] != latest_dt_str:
         history.append([latest_dt_str, round(cmp, 2)])
 
-=======
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
     return {
         **meta,
         "mcapCr": fund.get("mcapCr"),
@@ -304,11 +288,8 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, fund: dict[
         "avgVol20d": int(round(avg_vol_20)) if avg_vol_20 > 0 else None,
         "volRatio20d": vol_ratio,
         "pe": fund.get("pe"),
-<<<<<<< HEAD
         "roe": fund.get("roe"),
         "roce": fund.get("roce"),
-=======
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
         "ret1m": lookback_return(30),
         "ret3m": lookback_return(91),
         "ret6m": lookback_return(182),
@@ -316,10 +297,7 @@ def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, fund: dict[
         "cagr3y": cagr_pct(cmp, px_3y, 3),
         "cagr5y": cagr_pct(cmp, px_5y, 5),
         "fyReturns": fy_returns,
-<<<<<<< HEAD
         "history": history,
-=======
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
     }
 
 
@@ -333,18 +311,10 @@ def main() -> None:
     if missing:
         fb = fetch_fundamentals_fallback(missing, max_workers=8)
         for t, vals in fb.items():
-<<<<<<< HEAD
             cur = fund_map.setdefault(t, {"pe": None, "mcapCr": None, "roe": None, "roce": None})
             for k in ("pe", "mcapCr", "roe", "roce"):
                 if vals.get(k) is not None:
                     cur[k] = vals[k]
-=======
-            cur = fund_map.setdefault(t, {"pe": None, "mcapCr": None})
-            if vals.get("pe") is not None:
-                cur["pe"] = vals["pe"]
-            if vals.get("mcapCr") is not None:
-                cur["mcapCr"] = vals["mcapCr"]
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
 
     batch_size = 100
     records: list[dict] = []
@@ -370,10 +340,6 @@ def main() -> None:
                 continue
         time.sleep(1.5)
 
-<<<<<<< HEAD
-=======
-    # Sort descending by Market Cap (in crores), then assign MCap-based rank & cap bucket
->>>>>>> f62dbb7ce4206513261d8d29203fd66e418356d1
     records.sort(key=lambda r: (r.get("mcapCr") is not None, r.get("mcapCr") or -1), reverse=True)
     for idx, rec in enumerate(records):
         rank = idx + 1
