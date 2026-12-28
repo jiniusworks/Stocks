@@ -13,9 +13,15 @@
       --muted: #94a3b8;
       --border: #26334d;
       --accent: #38bdf8;
+      --tab-bg: #1e2447;
+      --tab-border: #4f46e5;
+      --tab-text: #c7d2fe;
+      --tab-active-bg: #f59e0b;
+      --tab-active-text: #111827;
       --good-bg: rgba(34, 197, 94, 0.16);
       --good-text: #4ade80;
       --bad-text: #f87171;
+      --font-size: 13px;
     }
     [data-theme="light"] {
       --bg: #f8fafc;
@@ -25,6 +31,11 @@
       --muted: #475569;
       --border: #cbd5e1;
       --accent: #0284c7;
+      --tab-bg: #e0e7ff;
+      --tab-border: #6366f1;
+      --tab-text: #1e1b4b;
+      --tab-active-bg: #d97706;
+      --tab-active-text: #ffffff;
       --good-bg: rgba(22, 163, 74, 0.14);
       --good-text: #15803d;
       --bad-text: #b91c1c;
@@ -35,7 +46,7 @@
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
-      font-size: 13px;
+      font-size: var(--font-size);
     }
     header {
       position: sticky;
@@ -64,7 +75,7 @@
       flex-wrap: wrap;
       align-items: center;
     }
-    .tab-btn, button, select, input[type="search"], input[type="date"], input[type="number"] {
+    button, select, input[type="search"], input[type="date"], input[type="number"] {
       background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
@@ -74,26 +85,47 @@
       cursor: pointer;
     }
     .tab-btn {
+      background: var(--tab-bg);
+      color: var(--tab-text);
+      border: 1px solid var(--tab-border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 6px;
     }
+    .tab-btn:hover {
+      filter: brightness(1.08);
+    }
     .tab-btn.active {
-      background: var(--accent);
-      color: #06131f;
+      background: var(--tab-active-bg);
+      color: var(--tab-active-text);
       font-weight: 700;
-      border-color: var(--accent);
+      border-color: var(--tab-active-bg);
     }
     .tab-close {
       font-weight: 700;
-      opacity: 0.75;
-      padding: 0 2px;
+      opacity: 0.8;
+      padding: 0 3px;
       border-radius: 3px;
       line-height: 1;
     }
     .tab-close:hover {
       opacity: 1;
-      background: rgba(0, 0, 0, 0.18);
+      background: rgba(0, 0, 0, 0.2);
+    }
+    .font-scale-group {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+    }
+    .font-scale-btn {
+      padding: 5px 8px;
+      font-weight: 700;
+      min-width: 34px;
     }
     .controls {
       padding: 8px 12px;
@@ -133,7 +165,7 @@
       background: none;
       border: none;
       padding: 0;
-      font-size: 13px;
+      font-size: inherit;
     }
     .stock-link:hover { text-decoration: underline; }
     .dma-hit { background: var(--good-bg); color: var(--good-text); font-weight: 600; }
@@ -183,7 +215,7 @@
     .kv-table th, .kv-table td {
       position: static;
       padding: 5px 10px;
-      font-size: 12px;
+      font-size: 0.92em;
     }
     .kv-table td.val {
       max-width: 120px;
@@ -235,9 +267,13 @@
       <span>NiftyPulse Screener</span>
       <div class="tabs" id="mainTabs"></div>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
-      <button id="exportCsv">Export CSV</button>
-      <button id="themeToggle">Theme</button>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <div class="font-scale-group" title="Adjust table font size">
+        <button id="fontMinus" class="font-scale-btn" type="button">A-</button>
+        <button id="fontPlus" class="font-scale-btn" type="button">A+</button>
+      </div>
+      <button id="exportCsv" type="button">Export CSV</button>
+      <button id="themeToggle" type="button">Theme</button>
     </div>
   </header>
 
@@ -292,7 +328,7 @@
   <div id="trackView" class="hidden">
     <div class="controls">
       <span style="font-weight:600;">Tracked Stocks</span>
-      <button id="clearTracked">Clear Tracked</button>
+      <button id="clearTracked" type="button">Clear Tracked</button>
       <span class="meta" id="trackMeta"></span>
     </div>
     <div class="table-wrap">
@@ -370,6 +406,7 @@
 
   <script>
     const TRACK_KEY = "niftypulse_tracked_v1";
+    const FONT_KEY = "niftypulse_font_v1";
     const state = {
       stocks: [],
       tracked: new Set(JSON.parse(localStorage.getItem(TRACK_KEY) || "[]")),
@@ -377,6 +414,7 @@
       activeTab: "screener",
       sortKey: "mcapCr",
       sortDir: -1,
+      fontSize: Number(localStorage.getItem(FONT_KEY)) || 13,
     };
 
     const fmtNum = (v, dec = 2) =>
@@ -395,6 +433,13 @@
       if (!isoDate || isoDate.length < 7) return isoDate || "";
       return `${isoDate.slice(5, 7)}${isoDate.slice(2, 4)}`;
     };
+
+    function applyFontSize(px) {
+      const clamped = Math.max(11, Math.min(17, px));
+      state.fontSize = clamped;
+      document.documentElement.style.setProperty("--font-size", `${clamped}px`);
+      localStorage.setItem(FONT_KEY, String(clamped));
+    }
 
     function saveTracked() {
       localStorage.setItem(TRACK_KEY, JSON.stringify([...state.tracked]));
@@ -429,11 +474,11 @@
     function renderTabs() {
       const container = document.getElementById("mainTabs");
       const baseTabs = [
-        `<button class="tab-btn ${state.activeTab === "screener" ? "active" : ""}" data-tab="screener">Screener</button>`,
-        `<button class="tab-btn ${state.activeTab === "track" ? "active" : ""}" data-tab="track">Track (${state.tracked.size})</button>`,
+        `<button type="button" class="tab-btn ${state.activeTab === "screener" ? "active" : ""}" data-tab="screener">Screener</button>`,
+        `<button type="button" class="tab-btn ${state.activeTab === "track" ? "active" : ""}" data-tab="track">Track (${state.tracked.size})</button>`,
       ];
       const stockTabs = state.openTabs.map((sym) => `
-        <button class="tab-btn ${state.activeTab === sym ? "active" : ""}" data-tab="${sym}">
+        <button type="button" class="tab-btn ${state.activeTab === sym ? "active" : ""}" data-tab="${sym}">
           <span>${sym}</span>
           <span class="tab-close" data-close="${sym}" title="Close ${sym}">×</span>
         </button>
@@ -495,7 +540,7 @@
       body.innerHTML = rows.map((s) => `
         <tr>
           <td class="chk"><input type="checkbox" class="row-chk" data-sym="${s.symbol}" ${state.tracked.has(s.symbol) ? "checked" : ""} /></td>
-          <td class="left"><button class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
+          <td class="left"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
           <td class="left">${s.sector || "-"}</td>
           <td>${fmtNum(s.mcapCr, 0)}</td>
           <td>${fmtNum(s.cmp)}</td>
@@ -536,7 +581,7 @@
       body.innerHTML = items.map((s) => `
         <tr>
           <td class="chk"><input type="checkbox" class="trk-chk" data-sym="${s.symbol}" checked /></td>
-          <td class="left"><button class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
+          <td class="left"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
           <td class="left">${s.sector || "-"}</td>
           <td>${fmtNum(s.cmp)}</td>
           <td>${fmtNum(s.high52w)}</td>
@@ -728,7 +773,12 @@
     }
 
     async function init() {
+      applyFontSize(state.fontSize);
       renderTabs();
+
+      document.getElementById("fontMinus").onclick = () => applyFontSize(state.fontSize - 1);
+      document.getElementById("fontPlus").onclick = () => applyFontSize(state.fontSize + 1);
+
       document.getElementById("themeToggle").onclick = () => {
         const cur = document.documentElement.getAttribute("data-theme");
         document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
