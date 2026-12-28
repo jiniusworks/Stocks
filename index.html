@@ -136,7 +136,8 @@
     }
     .meta { color: var(--muted); font-size: 12px; margin-left: auto; }
     .table-wrap { overflow: auto; max-height: calc(100vh - 118px); }
-    table { width: 100%; border-collapse: collapse; min-width: 1120px; }
+    table { width: 100%; border-collapse: collapse; min-width: 1520px; }
+    #trackView table { min-width: 1120px; }
     th, td {
       padding: 6px 8px;
       border-bottom: 1px solid var(--border);
@@ -314,7 +315,7 @@
     <div class="table-wrap">
       <table>
         <thead>
-          <tr>
+          <tr id="screenerHead">
             <th class="chk sticky-chk"><input type="checkbox" id="selectAllVisible" title="Select visible" /></th>
             <th class="left sticky-stock" data-sort="symbol">Stock</th>
             <th class="left" data-sort="sector">Sector</th>
@@ -422,7 +423,7 @@
         </label>
         <span id="chartRangeInfo" style="color:var(--muted);"></span>
       </div>
-      <svg id="priceSvg" class="price-chart" viewBox="0 0 900 210"></svg>
+      <svg id="priceSvg" class="price-chart" viewBox="0 0 920 210"></svg>
       <div id="chartTooltip" class="chart-tooltip"></div>
     </div>
   </div>
@@ -440,6 +441,8 @@
       fontSize: Number(localStorage.getItem(FONT_KEY)) || 13,
     };
 
+    let screenerFyCols = [];
+
     const toNum = (v) => {
       if (v === null || v === undefined || v === "") return null;
       const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, ""));
@@ -456,6 +459,15 @@
       return n === null ? "-" : `${n > 0 ? "+" : ""}${n.toFixed(2)}%`;
     };
 
+    const fmtVolShort = (v) => {
+      const n = toNum(v);
+      if (n === null || n <= 0) return "0";
+      if (n >= 1e7) return `${(n / 1e7).toFixed(1)}Cr`;
+      if (n >= 1e5) return `${(n / 1e5).toFixed(1)}L`;
+      if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+      return String(Math.round(n));
+    };
+
     const pctClass = (v) => {
       const n = toNum(v);
       return n > 0 ? "pos" : n < 0 ? "neg" : "";
@@ -465,6 +477,14 @@
       if (!isoDate || isoDate.length < 7) return isoDate || "";
       return `${isoDate.slice(5, 7)}${isoDate.slice(2, 4)}`;
     };
+
+    function getLast5FyKeys(stocks) {
+      const keySet = new Set();
+      stocks.forEach((s) => {
+        Object.keys(s.fyReturns || {}).forEach((k) => keySet.add(k));
+      });
+      return [...keySet].sort().slice(-5).reverse();
+    }
 
     function applyFontSize(px) {
       const clamped = Math.max(11, Math.min(17, px));
@@ -539,6 +559,24 @@
       return `<td class="${above ? "dma-hit" : ""}">${fmtNum(val)}</td>`;
     }
 
+    function renderScreenerHeader() {
+      screenerFyCols = getLast5FyKeys(state.stocks);
+      const tr = document.getElementById("screenerHead");
+      tr.querySelectorAll("th.fy-col").forEach((el) => el.remove());
+      screenerFyCols.forEach((fy) => {
+        const th = document.createElement("th");
+        th.className = "fy-col";
+        th.dataset.fy = fy;
+        th.textContent = fy;
+        th.onclick = () => {
+          state.sortDir = state.sortKey === `fy:${fy}` ? -state.sortDir : -1;
+          state.sortKey = `fy:${fy}`;
+          renderScreener();
+        };
+        tr.appendChild(th);
+      });
+    }
+
     function getFilteredScreener() {
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
       const cap = document.getElementById("capFilter").value;
@@ -556,7 +594,12 @@
         })
         .sort((a, b) => {
           const k = state.sortKey;
-          if (k === "symbol" || k === "sector") {
+          if (k.startsWith("fy:")) {
+            const fy = k.slice(3);
+            const na = toNum(a.fyReturns?.[fy]) ?? -Infinity;
+            const nb = toNum(b.fyReturns?.[fy]) ?? -Infinity;
+            if (na !== nb) return (na - nb) * state.sortDir;
+          } else if (k === "symbol" || k === "sector") {
             const cmp = String(a[k] || "").localeCompare(String(b[k] || "")) * state.sortDir;
             if (cmp !== 0) return cmp;
           } else {
@@ -565,7 +608,6 @@
             const nb = toNum(b[k]) ?? -Infinity;
             if (na !== nb) return (na - nb) * dir;
           }
-          // Always keep MCap descending as tie-breaker
           return (toNum(b.mcapCr) ?? -Infinity) - (toNum(a.mcapCr) ?? -Infinity);
         });
     }
@@ -573,33 +615,42 @@
     function renderScreener() {
       const rows = getFilteredScreener();
       const body = document.getElementById("screenerBody");
-      body.innerHTML = rows.map((s) => `
-        <tr>
-          <td class="chk sticky-chk"><input type="checkbox" class="row-chk" data-sym="${s.symbol}" ${state.tracked.has(s.symbol) ? "checked" : ""} /></td>
-          <td class="left sticky-stock"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
-          <td class="left">${s.sector || "-"}</td>
-          <td>${fmtNum(s.mcapCr, 0)}</td>
-          <td>${fmtNum(s.cmp)}</td>
-          ${dmaCell(s.dma20, s.aboveDma20)}
-          ${dmaCell(s.dma50, s.aboveDma50)}
-          ${dmaCell(s.dma100, s.aboveDma100)}
-          ${dmaCell(s.dma200, s.aboveDma200)}
-          <td>${fmtNum(s.high52w)}</td>
-          <td>${fmtNum(s.ath)}</td>
-          <td class="${pctClass(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
-          <td>${fmtNum(s.volume, 0)}</td>
-          <td>${s.volRatio20d ?? "-"}</td>
-          <td>${fmtNum(s.pe)}</td>
-          <td>${s.roe != null ? `${fmtNum(s.roe)}%` : "-"}</td>
-          <td>${s.roce != null ? `${fmtNum(s.roce)}%` : "-"}</td>
-          <td class="${pctClass(s.ret1m)}">${fmtPct(s.ret1m)}</td>
-          <td class="${pctClass(s.ret3m)}">${fmtPct(s.ret3m)}</td>
-          <td class="${pctClass(s.ret6m)}">${fmtPct(s.ret6m)}</td>
-          <td class="${pctClass(s.ret1y)}">${fmtPct(s.ret1y)}</td>
-          <td class="${pctClass(s.cagr3y)}">${fmtPct(s.cagr3y)}</td>
-          <td class="${pctClass(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
-        </tr>
-      `).join("");
+      body.innerHTML = rows.map((s) => {
+        const fyCells = screenerFyCols
+          .map((fy) => {
+            const val = s.fyReturns?.[fy];
+            return `<td class="${pctClass(val)}">${fmtPct(val)}</td>`;
+          })
+          .join("");
+        return `
+          <tr>
+            <td class="chk sticky-chk"><input type="checkbox" class="row-chk" data-sym="${s.symbol}" ${state.tracked.has(s.symbol) ? "checked" : ""} /></td>
+            <td class="left sticky-stock"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
+            <td class="left">${s.sector || "-"}</td>
+            <td>${fmtNum(s.mcapCr, 0)}</td>
+            <td>${fmtNum(s.cmp)}</td>
+            ${dmaCell(s.dma20, s.aboveDma20)}
+            ${dmaCell(s.dma50, s.aboveDma50)}
+            ${dmaCell(s.dma100, s.aboveDma100)}
+            ${dmaCell(s.dma200, s.aboveDma200)}
+            <td>${fmtNum(s.high52w)}</td>
+            <td>${fmtNum(s.ath)}</td>
+            <td class="${pctClass(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
+            <td>${fmtNum(s.volume, 0)}</td>
+            <td>${s.volRatio20d ?? "-"}</td>
+            <td>${fmtNum(s.pe)}</td>
+            <td>${s.roe != null ? `${fmtNum(s.roe)}%` : "-"}</td>
+            <td>${s.roce != null ? `${fmtNum(s.roce)}%` : "-"}</td>
+            <td class="${pctClass(s.ret1m)}">${fmtPct(s.ret1m)}</td>
+            <td class="${pctClass(s.ret3m)}">${fmtPct(s.ret3m)}</td>
+            <td class="${pctClass(s.ret6m)}">${fmtPct(s.ret6m)}</td>
+            <td class="${pctClass(s.ret1y)}">${fmtPct(s.ret1y)}</td>
+            <td class="${pctClass(s.cagr3y)}">${fmtPct(s.cagr3y)}</td>
+            <td class="${pctClass(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
+            ${fyCells}
+          </tr>
+        `;
+      }).join("");
 
       const dirLabel = state.sortKey === "mcapCr" || state.sortDir === -1 ? "desc" : "asc";
       document.getElementById("metaInfo").textContent =
@@ -657,38 +708,56 @@
       const history = Array.isArray(stock.history) ? stock.history : [];
       const pts = startDateStr ? history.filter(([d]) => d >= startDateStr) : history;
       if (pts.length < 2) {
-        svg.innerHTML = `<text x="58" y="105" fill="#94a3b8" font-size="13">No price history for selected range.</text>`;
+        svg.innerHTML = `<text x="68" y="105" fill="#94a3b8" font-size="13">No price history for selected range.</text>`;
         document.getElementById("chartRangeInfo").textContent = "";
         return;
       }
 
       const prices = pts.map(([, p]) => Number(p));
-      const vols = pts.map((row) => Number(row[2] ?? 0));
+      const vols = pts.map((row) => Math.max(0, Number(row[2] ?? 0)));
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
       const span = maxP - minP || 1;
-      const maxV = Math.max(...vols, 1);
 
-      const w = 900, h = 210;
-      const padL = 62, padR = 16, padT = 14, padB = 28;
+      const rawMaxV = Math.max(...vols, 0);
+      const scaleMaxV = rawMaxV > 0 ? rawMaxV * 1.15 : 1;
+
+      const w = 920, h = 210;
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+      const padL = 64, padR = 64, padT = 14, padB = 28;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
-      const volBandH = plotH * 0.28;
+      const volBandH = plotH * 0.34;
 
       const xAt = (i) => padL + (i / (pts.length - 1)) * plotW;
       const yAt = (p) => padT + (1 - (p - minP) / span) * plotH;
+      const vHeightAt = (v) => (Math.min(v, scaleMaxV) / scaleMaxV) * volBandH;
 
       const barW = Math.max(1.5, (plotW / pts.length) * 0.65);
       const volBars = showVol
         ? pts.map((row, i) => {
-            const v = Number(row[2] ?? 0);
-            const bh = (v / maxV) * volBandH;
+            const v = Math.max(0, Number(row[2] ?? 0));
+            const bh = vHeightAt(v);
             const x = xAt(i) - barW / 2;
             const y = h - padB - bh;
             const up = i === 0 || Number(row[1]) >= Number(pts[i - 1][1]);
             const fill = up ? "rgba(74, 222, 128, 0.24)" : "rgba(248, 113, 113, 0.24)";
             return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${fill}" />`;
           }).join("")
+        : "";
+
+      const rightVolAxis = showVol && rawMaxV > 0
+        ? [0, 0.5, 1].map((frac) => {
+            const vVal = scaleMaxV * frac;
+            const y = h - padB - frac * volBandH;
+            return `
+              <line x1="${w - padR}" y1="${y.toFixed(1)}" x2="${w - padR + 4}" y2="${y.toFixed(1)}" stroke="#64748b" />
+              <text x="${w - padR + 7}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" fill="#94a3b8" font-size="10">${fmtVolShort(vVal)}</text>
+            `;
+          }).join("") +
+          `<line x1="${w - padR}" y1="${h - padB - volBandH}" x2="${w - padR}" y2="${h - padB}" stroke="#64748b" />` +
+          `<text x="${w - padR + 7}" y="${padT + 8}" text-anchor="start" fill="#64748b" font-size="9.5">VOL</text>`
         : "";
 
       const coords = pts.map(([, p], i) => `${xAt(i).toFixed(1)},${yAt(Number(p)).toFixed(1)}`).join(" ");
@@ -716,6 +785,7 @@
       svg.innerHTML = `
         ${yTicks}
         ${volBars}
+        ${rightVolAxis}
         <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${h - padB}" stroke="#475569" />
         <line x1="${padL}" y1="${h - padB}" x2="${w - padR}" y2="${h - padB}" stroke="#475569" />
         ${xTicks.join("")}
@@ -739,7 +809,7 @@
         const idx = Math.round(ratio * (pts.length - 1));
         const row = pts[idx];
         const [dt, px] = row;
-        const vol = Number(row[2] ?? 0);
+        const vol = Math.max(0, Number(row[2] ?? 0));
         const cx = xAt(idx);
         const cy = yAt(Number(px));
 
@@ -750,11 +820,11 @@
         hoverDot.setAttribute("cy", cy);
         hoverDot.style.display = "block";
 
-        tooltip.innerHTML = `<strong>${dt}</strong><br/>₹${fmtNum(px)}<br/>Vol: ${fmtNum(vol, 0)}`;
+        tooltip.innerHTML = `<strong>${dt}</strong><br/>₹${fmtNum(px)}<br/>Vol: ${fmtVolShort(vol)} (${fmtNum(vol, 0)})`;
         tooltip.style.display = "block";
         const contRect = container.getBoundingClientRect();
         let left = e.clientX - contRect.left + 12;
-        if (left + 125 > contRect.width) left = e.clientX - contRect.left - 118;
+        if (left + 145 > contRect.width) left = e.clientX - contRect.left - 138;
         tooltip.style.left = `${left}px`;
         tooltip.style.top = `${Math.max(36, e.clientY - contRect.top - 54)}px`;
       };
@@ -882,8 +952,11 @@
       };
       document.getElementById("exportCsv").onclick = () => {
         const rows = getFilteredScreener();
-        const cols = ["symbol", "sector", "mcapCr", "cmp", "high52w", "upside52wPct", "pe", "roe", "roce", "cagr3y", "cagr5y"];
-        const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => JSON.stringify(r[c] ?? "")).join(","))].join("\n");
+        const cols = ["symbol", "sector", "mcapCr", "cmp", "high52w", "upside52wPct", "pe", "roe", "roce", "cagr3y", "cagr5y", ...screenerFyCols];
+        const csv = [
+          cols.join(","),
+          ...rows.map((r) => cols.map((c) => JSON.stringify((c.startsWith("FY") ? r.fyReturns?.[c] : r[c]) ?? "")).join(",")),
+        ].join("\n");
         const blob = new Blob([csv], { type: "text/csv" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -904,6 +977,7 @@
         secSel.appendChild(opt);
       });
 
+      renderScreenerHeader();
       renderScreener();
     }
     init();
