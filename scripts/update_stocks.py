@@ -1,25 +1,67 @@
-import io
 import json
 import math
+import os
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
 
-OUT_PATH = Path("data/stocks.json")
-NSE_URLS = [
-    "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
-    "https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250_list.csv",
-    "https://nsearchives.nseindia.com/content/indices/ind_niftymicrocap250_list.csv",
-    "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+OUT_FILE = DATA_DIR / "stocks.json"
+
+MAX_STOCKS = int(os.getenv("MAX_STOCKS", "1000"))
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "50"))
+
+NSE_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json,text/plain,*/*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.nseindia.com/",
+}
+
+INDEX_URLS = [
+    "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20500",
+    "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20NEXT%2050",
+    "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20MIDCAP%20150",
+    "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20SMALLCAP%250",
+    "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20MICROCAP%20250",
+]
+
+FALLBACK_SYMBOLS = [
+    ("RELIANCE", "Reliance Industries Ltd.", "Energy"),
+    ("TCS", "Tata Consultancy Services Ltd.", "IT"),
+    ("HDFCBANK", "HDFC Bank Ltd.", "Financial Services"),
+    ("ICICIBANK", "ICICI Bank Ltd.", "Financial Services"),
+    ("INFY", "Infosys Ltd.", "IT"),
+    ("BHARTIARTL", "Bharti Airtel Ltd.", "Telecom"),
+    ("ITC", "ITC Ltd.", "FMCG"),
+    ("SBIN", "State Bank of India", "Financial Services"),
+    ("LT", "Larsen & Toubro Ltd.", "Construction"),
+    ("HINDUNILVR", "Hindustan Unilever Ltd.", "FMCG"),
 ]
 
 
-def cap_bucket_by_rank(rank: int) -> str:
+def safe_float(val, digits=2):
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        if math.isnan(f) or math.isinf(f):
+            return None
+        return round(f, digits)
+    except (TypeError, ValueError):
+        return None
+
+
+def cap_bucket(rank: int) -> str:
     if rank <= 100:
         return "Large Cap"
     if rank <= 250:
@@ -30,330 +72,265 @@ def cap_bucket_by_rank(rank: int) -> str:
 
 
 def fetch_nse_universe(limit: int = 1000) -> list[dict]:
-    headers = {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-        "Accept": "text/csv,application/json,*/*",
-        "Referer": "https://www.nseindia.com/",
-    }
-    rows: list[dict] = []
-    seen: set[str] = set()
+    session = requests.Session()
+    session.headers.update(NSE_HEADERS)
+    try:
+        session.get("https://www.nseindia.com/", timeout=10)
+    except Exception:
+        pass
 
-    for url in NSE_URLS:
-        if len(rows) >= limit:
-            break
+    seen = {}
+    for url in INDEX_URLS:
+        fixed_url = url.replace("SMALLCAP%250", "SMALLCAP%20250")
         try:
-            resp = requests.get(url, headers=headers, timeout=20)
-            resp.raise_for_status()
-            df = pd.read_csv(io.StringIO(resp.text))
-            sym_col = next((c for c in ["Symbol", "SYMBOL", "symbol"] if c in df.columns), df.columns[0])
-            name_col = next(
-                (c for c in ["Company Name", "NAME OF COMPANY", "name"] if c in df.columns),
-                sym_col,
-            )
-            sec_col = next((c for c in ["Industry", "SECTOR", "Sector"] if c in df.columns), None)
-            for _, r in df.iterrows():
-                sym = str(r.get(sym_col, "")).strip().upper()
-                if not sym or sym in seen or len(sym) > 20:
+            resp = session.get(fixed_url, timeout=15)
+            if resp.status_code != 200:
+                continue
+            data = resp.json().get("data", [])
+            for item in data:
+                sym = (item.get("symbol") or "").strip().upper()
+                if not sym or sym.startswith("NIFTY"):
                     continue
-                seen.add(sym)
-                sector = str(r.get(sec_col, "NSE Equity")).strip() if sec_col else "NSE Equity"
-                rows.append({
+                if sym in seen:
+                    continue
+                meta = item.get("meta") or {}
+                ffmc = safe_float(item.get("ffmc"), 2) or 0.0
+                seen[sym] = {
                     "symbol": sym,
-                    "ticker": f"{sym}.NS",
-                    "name": str(r.get(name_col, sym)).strip(),
-                    "sector": sector or "NSE Equity",
-                })
-                if len(rows) >= limit:
-                    break
-        except Exception as exc:
-            print(f"NSE list fetch failed ({url}): {exc}")
+                    "name": meta.get("companyName") or item.get("companyName") or sym,
+                    "sector": meta.get("industry") or item.get("industry") or "Others",
+                    "ffmc": ffmc,
+                }
+        except Exception:
+            continue
 
-    fallback = [
-        ("RELIANCE", "Reliance Industries", "Energy"),
-        ("TCS", "Tata Consultancy Services", "IT"),
-        ("HDFCBANK", "HDFC Bank", "Financials"),
-        ("ICICIBANK", "ICICI Bank", "Financials"),
-        ("INFY", "Infosys", "IT"),
-        ("BHARTIARTL", "Bharti Airtel", "Telecom"),
-        ("ITC", "ITC Ltd", "FMCG"),
-        ("SBIN", "State Bank of India", "Financials"),
-        ("LT", "Larsen & Toubro", "Industrials"),
-        ("HINDUNILVR", "Hindustan Unilever", "FMCG"),
-    ]
-    for sym, name, sector in fallback:
-        if sym not in seen and len(rows) < limit:
-            rows.append({"symbol": sym, "ticker": f"{sym}.NS", "name": name, "sector": sector})
-            seen.add(sym)
+    if not seen:
+        return [
+            {"symbol": s, "name": n, "sector": sec, "ffmc": float(1000 - i)}
+            for i, (s, n, sec) in enumerate(FALLBACK_SYMBOLS)
+        ]
 
-    return rows[:limit]
+    ordered = sorted(seen.values(), key=lambda x: x["ffmc"], reverse=True)
+    return ordered[:limit]
 
 
-def safe_pct(new_val: float | None, old_val: float | None) -> float | None:
-    if old_val is None or new_val is None or old_val <= 0 or math.isnan(old_val) or math.isnan(new_val):
-        return None
-    return round(((new_val - old_val) / old_val) * 100, 2)
+def compute_fy_returns(close: pd.Series) -> dict:
+    if close is None or close.empty:
+        return {}
+    s = close.dropna().sort_index()
+    if s.empty:
+        return {}
 
+    fy_map = {}
+    for dt, val in s.items():
+        ts = pd.Timestamp(dt)
+        fy_start = ts.year if ts.month >= 4 else ts.year - 1
+        fy_label = f"FY{(fy_start + 1) % 100:02d}"
+        fy_map.setdefault(fy_label, []).append((ts, float(val)))
 
-def cagr_pct(end_val: float | None, start_val: float | None, years: float) -> float | None:
-    if not start_val or not end_val or start_val <= 0 or end_val <= 0:
-        return None
-    return round(((end_val / start_val) ** (1 / years) - 1) * 100, 2)
-
-
-def close_on_or_before(close: pd.Series, target_date: pd.Timestamp) -> float | None:
-    if close.empty:
-        return None
-    idx = close.index
-    if getattr(idx, "tz", None) is not None:
-        target_date = (
-            target_date.tz_localize(idx.tz)
-            if target_date.tzinfo is None
-            else target_date.tz_convert(idx.tz)
-        )
-    sub = close[idx <= target_date]
-    return float(sub.iloc[-1]) if not sub.empty else None
-
-
-def extract_series(data: pd.DataFrame, ticker: str, batch_len: int) -> tuple[pd.Series, pd.Series]:
-    if data is None or data.empty:
-        return pd.Series(dtype=float), pd.Series(dtype=float)
-
-    if isinstance(data.columns, pd.MultiIndex):
-        lvl0 = set(data.columns.get_level_values(0))
-        lvl1 = set(data.columns.get_level_values(1))
-        if ticker in lvl0:
-            sub = data[ticker]
-        elif ticker in lvl1:
-            sub = data.xs(ticker, level=1, axis=1)
+    labels_desc = sorted(fy_map.keys(), reverse=True)
+    out = {}
+    for i, lbl in enumerate(labels_desc):
+        cur_end = fy_map[lbl][-1][1]
+        if i + 1 < len(labels_desc):
+            prev_lbl = labels_desc[i + 1]
+            prev_end = fy_map[prev_lbl][-1][1]
+            if prev_end and prev_end > 0:
+                out[lbl] = round(((cur_end - prev_end) / prev_end) * 100, 2)
+            else:
+                out[lbl] = None
         else:
-            return pd.Series(dtype=float), pd.Series(dtype=float)
-    else:
-        sub = data if batch_len == 1 else pd.DataFrame()
-
-    if sub.empty or "Close" not in sub:
-        return pd.Series(dtype=float), pd.Series(dtype=float)
-
-    close = pd.to_numeric(sub["Close"], errors="coerce").dropna()
-    if close.empty:
-        return pd.Series(dtype=float), pd.Series(dtype=float)
-
-    if "Volume" in sub:
-        vol = pd.to_numeric(sub["Volume"], errors="coerce").reindex(close.index).fillna(0)
-    else:
-        vol = pd.Series(0, index=close.index)
-    return close, vol
-
-
-def fetch_fundamentals_batch_yahoo(tickers: list[str]) -> dict[str, dict[str, float | None]]:
-    out: dict[str, dict[str, float | None]] = {}
-    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
-    chunk_size = 50
-    for i in range(0, len(tickers), chunk_size):
-        chunk = tickers[i : i + chunk_size]
-        try:
-            resp = requests.get(
-                "https://query1.finance.yahoo.com/v7/finance/quote",
-                params={"symbols": ",".join(chunk), "fields": "trailingPE,marketCap"},
-                headers=headers,
-                timeout=15,
-            )
-            if resp.status_code == 200:
-                results = resp.json().get("quoteResponse", {}).get("result", [])
-                for item in results:
-                    sym = item.get("symbol")
-                    if not sym:
-                        continue
-                    pe = item.get("trailingPE")
-                    mcap = item.get("marketCap")
-                    out[sym] = {
-                        "pe": round(float(pe), 2) if isinstance(pe, (int, float)) and not math.isnan(pe) and pe > 0 else None,
-                        "mcapCr": round(float(mcap) / 1e7, 2) if isinstance(mcap, (int, float)) and not math.isnan(mcap) and mcap > 0 else None,
-                        "roe": None,
-                        "roce": None,
-                    }
-        except Exception:
-            pass
+            start_val = fy_map[lbl][0][1]
+            out[lbl] = round(((cur_end - start_val) / start_val) * 100, 2) if start_val else None
     return out
 
 
-def fetch_fundamentals_fallback(missing: list[str], max_workers: int = 8) -> dict[str, dict[str, float | None]]:
-    out: dict[str, dict[str, float | None]] = {}
-
-    def one(t: str) -> tuple[str, dict[str, float | None]]:
-        pe_val = None
-        mcap_cr = None
-        roe_val = None
-        roce_val = None
-        try:
-            tk = yf.Ticker(t)
-            fi = tk.fast_info
-            f_mcap = getattr(fi, "market_cap", None)
-            if isinstance(f_mcap, (int, float)) and not math.isnan(f_mcap) and f_mcap > 0:
-                mcap_cr = round(float(f_mcap) / 1e7, 2)
-            info = tk.info or {}
-            pe = info.get("trailingPE") or info.get("forwardPE")
-            if isinstance(pe, (int, float)) and not math.isnan(pe) and pe > 0:
-                pe_val = round(float(pe), 2)
-            if mcap_cr is None:
-                i_mcap = info.get("marketCap")
-                if isinstance(i_mcap, (int, float)) and not math.isnan(i_mcap) and i_mcap > 0:
-                    mcap_cr = round(float(i_mcap) / 1e7, 2)
-            roe = info.get("returnOnEquity")
-            if isinstance(roe, (int, float)) and not math.isnan(roe):
-                roe_val = round(float(roe) * 100 if abs(roe) <= 2 else float(roe), 2)
-            roa = info.get("returnOnAssets")
-            if isinstance(roa, (int, float)) and not math.isnan(roa):
-                roce_val = round(float(roa) * 100 if abs(roa) <= 2 else float(roa), 2)
-        except Exception:
-            pass
-        return t, {"pe": pe_val, "mcapCr": mcap_cr, "roe": roe_val, "roce": roce_val}
-
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futs = {pool.submit(one, t): t for t in missing}
-        for f in as_completed(futs):
-            t, res = f.result()
-            out[t] = res
-    return out
+def pct_lookback(close: pd.Series, trading_days: int):
+    if len(close) <= trading_days:
+        return None
+    cur = float(close.iloc[-1])
+    prev = float(close.iloc[-1 - trading_days])
+    if prev <= 0:
+        return None
+    return round(((cur - prev) / prev) * 100, 2)
 
 
-def compute_metrics(meta: dict, close: pd.Series, volume: pd.Series, fund: dict[str, float | None]) -> dict | None:
+def cagr_lookback(close: pd.Series, years: int):
+    days = years * 252
+    if len(close) <= days:
+        return None
+    cur = float(close.iloc[-1])
+    prev = float(close.iloc[-1 - days])
+    if prev <= 0 or cur <= 0:
+        return None
+    return round(((cur / prev) ** (1.0 / years) - 1.0) * 100, 2)
+
+
+def compute_metrics(meta: dict, rank: int, hist_df: pd.DataFrame, info: dict) -> dict | None:
+    if hist_df is None or hist_df.empty or "Close" not in hist_df.columns:
+        return None
+
+    close = hist_df["Close"].dropna()
     if len(close) < 20:
         return None
 
+    volume = hist_df["Volume"].reindex(close.index).fillna(0) if "Volume" in hist_df.columns else pd.Series(0, index=close.index)
+
     cmp = float(close.iloc[-1])
-    dma_20 = float(close.tail(20).mean())
-    dma_50 = float(close.tail(50).mean()) if len(close) >= 50 else None
-    dma_100 = float(close.tail(100).mean()) if len(close) >= 100 else None
-    dma_200 = float(close.tail(200).mean()) if len(close) >= 200 else None
+    last_dt = pd.Timestamp(close.index[-1])
+
+    def dma(n):
+        if len(close) < n:
+            return None
+        return float(close.tail(n).mean())
+
+    dma20 = dma(20)
+    dma50 = dma(50)
+    dma100 = dma(100)
+    dma200 = dma(200)
+
     high_52w = float(close.tail(252).max())
     ath = float(close.max())
+    upside_52w = ((high_52w - cmp) / cmp) * 100 if cmp > 0 else None
 
-    latest_vol = int(volume.iloc[-1]) if len(volume) else 0
-    active_vol = volume[volume > 0]
-    prior_20_vol = active_vol.iloc[-21:-1] if len(active_vol) >= 21 else active_vol.iloc[:-1]
-    avg_vol_20 = float(prior_20_vol.mean()) if len(prior_20_vol) > 0 else 0.0
-    vol_ratio = round(latest_vol / avg_vol_20, 2) if avg_vol_20 > 0 else None
+    latest_vol = float(volume.iloc[-1])
+    avg_vol_20 = float(volume.tail(20).mean()) if len(volume) >= 20 else 0.0
+    vol_ratio_20d = round(latest_vol / avg_vol_20, 2) if avg_vol_20 > 0 else None
 
-    last_ts = pd.Timestamp(close.index[-1])
-    last_dt = last_ts.tz_localize(None) if getattr(last_ts, "tzinfo", None) else last_ts
+    shares = info.get("sharesOutstanding")
+    market_cap = info.get("marketCap")
+    if market_cap:
+        mcap_cr = float(market_cap) / 1e7
+    elif shares:
+        mcap_cr = (float(shares) * cmp) / 1e7
+    else:
+        mcap_cr = safe_float(meta.get("ffmc"), 2)
 
-    def lookback_return(days_approx: int) -> float | None:
-        ref = close_on_or_before(close, last_dt - pd.Timedelta(days=days_approx))
-        return safe_pct(cmp, ref)
+    pe = info.get("trailingPE")
+    roe = info.get("returnOnEquity")
+    roe_pct = round(float(roe) * 100, 2) if roe is not None else None
 
-    px_3y = close_on_or_before(close, last_dt - pd.DateOffset(years=3))
-    px_5y = close_on_or_before(close, last_dt - pd.DateOffset(years=5))
+    roce_pct = None
+    ebitda = info.get("ebitda")
+    total_assets = info.get("totalAssets")
+    if ebitda and total_assets and float(total_assets) > 0:
+        roce_pct = round((float(ebitda) / float(total_assets)) * 100, 2)
 
-    fy_marks = {y: close_on_or_before(close, pd.Timestamp(f"{y}-03-31")) for y in range(2019, 2028)}
-    fy_returns: dict[str, float | None] = {}
-    if fy_marks.get(2026):
-        fy_returns["FY27"] = safe_pct(cmp, fy_marks[2026])
-    for fy_end in range(2026, 2019, -1):
-        label = f"FY{str(fy_end)[-2:]}"
-        start_px = fy_marks.get(fy_end - 1)
-        end_px = fy_marks.get(fy_end)
-        if start_px and end_px:
-            fy_returns[label] = safe_pct(end_px, start_px)
-
-    upside_52w = safe_pct(high_52w, cmp)
-    upside_ath = safe_pct(ath, cmp)
-
-    sampled = close.iloc[::5]
+    sampled_close = close.iloc[::5]
+    sampled_vol = volume.reindex(sampled_close.index).fillna(0)
     history = [
-        [pd.Timestamp(dt).strftime("%Y-%m-%d"), round(float(px), 2)]
-        for dt, px in sampled.items()
+        [pd.Timestamp(dt).strftime("%Y-%m-%d"), round(float(px), 2), int(sampled_vol.loc[dt])]
+        for dt, px in sampled_close.items()
     ]
     latest_dt_str = last_dt.strftime("%Y-%m-%d")
     if not history or history[-1][0] != latest_dt_str:
-        history.append([latest_dt_str, round(cmp, 2)])
+        history.append([latest_dt_str, round(cmp, 2), int(latest_vol)])
+
+    sector = info.get("sector") or info.get("industry") or meta.get("sector") or "Others"
+    name = info.get("shortName") or info.get("longName") or meta.get("name") or meta["symbol"]
 
     return {
-        **meta,
-        "mcapCr": fund.get("mcapCr"),
-        "cmp": round(cmp, 2),
-        "dma20": round(dma_20, 2),
-        "dma50": round(dma_50, 2) if dma_50 is not None else None,
-        "dma100": round(dma_100, 2) if dma_100 is not None else None,
-        "dma200": round(dma_200, 2) if dma_200 is not None else None,
-        "high52w": round(high_52w, 2),
-        "ath": round(ath, 2),
-        "aboveDma20": cmp > dma_20,
-        "aboveDma50": dma_50 is not None and cmp > dma_50,
-        "aboveDma100": dma_100 is not None and cmp > dma_100,
-        "aboveDma200": dma_200 is not None and cmp > dma_200,
-        "upsidePct": upside_52w,
-        "upside52wPct": upside_52w,
-        "upsideAthPct": upside_ath,
-        "volume": latest_vol,
-        "avgVol20d": int(round(avg_vol_20)) if avg_vol_20 > 0 else None,
-        "volRatio20d": vol_ratio,
-        "pe": fund.get("pe"),
-        "roe": fund.get("roe"),
-        "roce": fund.get("roce"),
-        "ret1m": lookback_return(30),
-        "ret3m": lookback_return(91),
-        "ret6m": lookback_return(182),
-        "ret1y": lookback_return(365),
-        "cagr3y": cagr_pct(cmp, px_3y, 3),
-        "cagr5y": cagr_pct(cmp, px_5y, 5),
-        "fyReturns": fy_returns,
+        "symbol": meta["symbol"],
+        "name": name,
+        "sector": sector,
+        "rank": rank,
+        "cap": cap_bucket(rank),
+        "mcapCr": safe_float(mcap_cr, 0),
+        "cmp": safe_float(cmp, 2),
+        "dma20": safe_float(dma20, 2),
+        "dma50": safe_float(dma50, 2),
+        "dma100": safe_float(dma100, 2),
+        "dma200": safe_float(dma200, 2),
+        "aboveDma20": bool(dma20 is not None and cmp > dma20),
+        "aboveDma50": bool(dma50 is not None and cmp > dma50),
+        "aboveDma100": bool(dma100 is not None and cmp > dma100),
+        "aboveDma200": bool(dma200 is not None and cmp > dma200),
+        "high52w": safe_float(high_52w, 2),
+        "ath": safe_float(ath, 2),
+        "upside52wPct": safe_float(upside_52w, 2),
+        "volume": int(latest_vol),
+        "volRatio20d": vol_ratio_20d,
+        "pe": safe_float(pe, 2),
+        "roe": roe_pct,
+        "roce": roce_pct,
+        "ret1m": pct_lookback(close, 21),
+        "ret3m": pct_lookback(close, 63),
+        "ret6m": pct_lookback(close, 126),
+        "ret1y": pct_lookback(close, 252),
+        "cagr3y": cagr_lookback(close, 3),
+        "cagr5y": cagr_lookback(close, 5),
+        "fyReturns": compute_fy_returns(close),
         "history": history,
     }
 
 
-def main() -> None:
-    universe = fetch_nse_universe(limit=1000)
-    tickers = [u["ticker"] for u in universe]
-    meta_by_ticker = {u["ticker"]: u for u in universe}
+def extract_ticker_df(bulk_df: pd.DataFrame, yf_sym: str, n_tickers: int) -> pd.DataFrame:
+    if bulk_df is None or bulk_df.empty:
+        return pd.DataFrame()
+    if n_tickers == 1:
+        return bulk_df.dropna(how="all")
+    if isinstance(bulk_df.columns, pd.MultiIndex):
+        lvl0 = bulk_df.columns.get_level_values(0)
+        if yf_sym in lvl0:
+            return bulk_df[yf_sym].dropna(how="all")
+        lvl1 = bulk_df.columns.get_level_values(1)
+        if yf_sym in lvl1:
+            return bulk_df.xs(yf_sym, level=1, axis=1).dropna(how="all")
+    return pd.DataFrame()
 
-    fund_map = fetch_fundamentals_batch_yahoo(tickers)
-    missing = [t for t in tickers[:500] if t not in fund_map or fund_map[t].get("mcapCr") is None]
-    if missing:
-        fb = fetch_fundamentals_fallback(missing, max_workers=8)
-        for t, vals in fb.items():
-            cur = fund_map.setdefault(t, {"pe": None, "mcapCr": None, "roe": None, "roce": None})
-            for k in ("pe", "mcapCr", "roe", "roce"):
-                if vals.get(k) is not None:
-                    cur[k] = vals[k]
 
-    batch_size = 100
-    records: list[dict] = []
+def main():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    universe = fetch_nse_universe(MAX_STOCKS)
+    results = []
 
-    for i in range(0, len(tickers), batch_size):
-        batch = tickers[i : i + batch_size]
-        data = yf.download(
-            tickers=" ".join(batch),
-            period="8y",
-            interval="1d",
-            group_by="ticker",
-            auto_adjust=True,
-            threads=True,
-            progress=False,
-        )
-        for t in batch:
-            try:
-                close, vol = extract_series(data, t, len(batch))
-                rec = compute_metrics(meta_by_ticker[t], close, vol, fund_map.get(t, {}))
-                if rec:
-                    records.append(rec)
-            except Exception:
-                continue
-        time.sleep(1.5)
+    for start in range(0, len(universe), BATCH_SIZE):
+        batch = universe[start : start + BATCH_SIZE]
+        yf_syms = [f"{item['symbol']}.NS" for item in batch]
 
-    records.sort(key=lambda r: (r.get("mcapCr") is not None, r.get("mcapCr") or -1), reverse=True)
-    for idx, rec in enumerate(records):
-        rank = idx + 1
-        rec["rank"] = rank
-        rec["cap"] = cap_bucket_by_rank(rank)
+        try:
+            bulk_df = yf.download(
+                tickers=" ".join(yf_syms),
+                period="6y",
+                interval="1d",
+                group_by="ticker",
+                auto_adjust=True,
+                threads=True,
+                progress=False,
+            )
+        except Exception:
+            bulk_df = pd.DataFrame()
 
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        for offset, item in enumerate(batch):
+            rank = start + offset + 1
+            yf_sym = f"{item['symbol']}.NS"
+            hist_df = extract_ticker_df(bulk_df, yf_sym, len(yf_syms))
+
+            info = {}
+            if rank <= 250:
+                try:
+                    info = yf.Ticker(yf_sym).info or {}
+                except Exception:
+                    info = {}
+
+            record = compute_metrics(item, rank, hist_df, info)
+            if record is not None:
+                results.append(record)
+
+        time.sleep(0.5)
+
+    results.sort(key=lambda r: r.get("mcapCr") or 0, reverse=True)
+    for idx, r in enumerate(results, start=1):
+        r["rank"] = idx
+        r["cap"] = cap_bucket(idx)
+
     payload = {
-        "updatedAtUtc": datetime.now(timezone.utc).isoformat(),
-        "count": len(records),
-        "stocks": records,
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "count": len(results),
+        "stocks": results,
     }
-    OUT_PATH.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    print(f"Wrote {len(records)} records to {OUT_PATH}")
+    OUT_FILE.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    print(f"Wrote {len(results)} stocks to {OUT_FILE}")
 
 
 if __name__ == "__main__":

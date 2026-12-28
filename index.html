@@ -97,9 +97,7 @@
       align-items: center;
       gap: 6px;
     }
-    .tab-btn:hover {
-      filter: brightness(1.08);
-    }
+    .tab-btn:hover { filter: brightness(1.08); }
     .tab-btn.active {
       background: var(--tab-active-bg);
       color: var(--tab-active-text);
@@ -397,6 +395,9 @@
     <div class="chart-box" id="chartContainer">
       <div class="chart-bar">
         <label>Start Date: <input type="date" id="chartStartDate" /></label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+          <input type="checkbox" id="showVolumeChk" checked /> Volume
+        </label>
         <span id="chartRangeInfo" style="color:var(--muted);"></span>
       </div>
       <svg id="priceSvg" class="price-chart" viewBox="0 0 900 210"></svg>
@@ -454,9 +455,7 @@
     }
 
     function openStockTab(symbol) {
-      if (!state.openTabs.includes(symbol)) {
-        state.openTabs.push(symbol);
-      }
+      if (!state.openTabs.includes(symbol)) state.openTabs.push(symbol);
       switchTab(symbol);
     }
 
@@ -610,6 +609,7 @@
       const svg = document.getElementById("priceSvg");
       const tooltip = document.getElementById("chartTooltip");
       const container = document.getElementById("chartContainer");
+      const showVol = document.getElementById("showVolumeChk")?.checked ?? true;
       tooltip.style.display = "none";
 
       const history = Array.isArray(stock.history) ? stock.history : [];
@@ -621,17 +621,33 @@
       }
 
       const prices = pts.map(([, p]) => Number(p));
+      const vols = pts.map((row) => Number(row[2] ?? 0));
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
       const span = maxP - minP || 1;
+      const maxV = Math.max(...vols, 1);
 
       const w = 900, h = 210;
       const padL = 62, padR = 16, padT = 14, padB = 28;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
+      const volBandH = plotH * 0.28;
 
       const xAt = (i) => padL + (i / (pts.length - 1)) * plotW;
       const yAt = (p) => padT + (1 - (p - minP) / span) * plotH;
+
+      const barW = Math.max(1.5, (plotW / pts.length) * 0.65);
+      const volBars = showVol
+        ? pts.map((row, i) => {
+            const v = Number(row[2] ?? 0);
+            const bh = (v / maxV) * volBandH;
+            const x = xAt(i) - barW / 2;
+            const y = h - padB - bh;
+            const up = i === 0 || Number(row[1]) >= Number(pts[i - 1][1]);
+            const fill = up ? "rgba(74, 222, 128, 0.24)" : "rgba(248, 113, 113, 0.24)";
+            return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${fill}" />`;
+          }).join("")
+        : "";
 
       const coords = pts.map(([, p], i) => `${xAt(i).toFixed(1)},${yAt(Number(p)).toFixed(1)}`).join(" ");
 
@@ -657,6 +673,7 @@
 
       svg.innerHTML = `
         ${yTicks}
+        ${volBars}
         <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${h - padB}" stroke="#475569" />
         <line x1="${padL}" y1="${h - padB}" x2="${w - padR}" y2="${h - padB}" stroke="#475569" />
         ${xTicks.join("")}
@@ -678,7 +695,9 @@
         const clamped = Math.max(padL, Math.min(w - padR, relX));
         const ratio = (clamped - padL) / plotW;
         const idx = Math.round(ratio * (pts.length - 1));
-        const [dt, px] = pts[idx];
+        const row = pts[idx];
+        const [dt, px] = row;
+        const vol = Number(row[2] ?? 0);
         const cx = xAt(idx);
         const cy = yAt(Number(px));
 
@@ -689,13 +708,13 @@
         hoverDot.setAttribute("cy", cy);
         hoverDot.style.display = "block";
 
-        tooltip.innerHTML = `<strong>${dt}</strong><br/>₹${fmtNum(px)}`;
+        tooltip.innerHTML = `<strong>${dt}</strong><br/>₹${fmtNum(px)}<br/>Vol: ${fmtNum(vol, 0)}`;
         tooltip.style.display = "block";
         const contRect = container.getBoundingClientRect();
         let left = e.clientX - contRect.left + 12;
-        if (left + 110 > contRect.width) left = e.clientX - contRect.left - 105;
+        if (left + 125 > contRect.width) left = e.clientX - contRect.left - 118;
         tooltip.style.left = `${left}px`;
-        tooltip.style.top = `${Math.max(36, e.clientY - contRect.top - 42)}px`;
+        tooltip.style.top = `${Math.max(36, e.clientY - contRect.top - 54)}px`;
       };
 
       svg.onmouseleave = () => {
@@ -761,6 +780,7 @@
       `).join("");
 
       const dateInput = document.getElementById("chartStartDate");
+      const volChk = document.getElementById("showVolumeChk");
       const history = stock.history || [];
       if (history.length) {
         dateInput.min = history[0][0];
@@ -769,6 +789,7 @@
         dateInput.value = history[defaultIdx][0];
       }
       dateInput.onchange = () => renderPriceChart(stock, dateInput.value);
+      volChk.onchange = () => renderPriceChart(stock, dateInput.value);
       renderPriceChart(stock, dateInput.value);
     }
 
