@@ -153,8 +153,30 @@
       font-weight: 600;
     }
     th.left, td.left { text-align: left; }
-    th.chk, td.chk { width: 34px; text-align: center; cursor: default; }
+    th.chk, td.chk { width: 34px; min-width: 34px; text-align: center; cursor: default; }
+
+    /* Pin checkbox + Stock columns when scrolling horizontally */
+    th.sticky-chk, td.sticky-chk {
+      position: sticky;
+      left: 0;
+      background: var(--panel);
+      z-index: 6;
+    }
+    th.sticky-chk { z-index: 12; }
+
+    th.sticky-stock, td.sticky-stock {
+      position: sticky;
+      left: 34px;
+      background: var(--panel);
+      z-index: 6;
+      box-shadow: 2px 0 5px rgba(0, 0, 0, 0.25);
+    }
+    th.sticky-stock { z-index: 12; }
+
     tr:hover td { background: var(--panel-2); }
+    tr:hover td.sticky-chk,
+    tr:hover td.sticky-stock { background: var(--panel-2); }
+
     .stock-link {
       color: var(--accent);
       font-weight: 600;
@@ -293,8 +315,8 @@
       <table>
         <thead>
           <tr>
-            <th class="chk"><input type="checkbox" id="selectAllVisible" title="Select visible" /></th>
-            <th class="left" data-sort="symbol">Stock</th>
+            <th class="chk sticky-chk"><input type="checkbox" id="selectAllVisible" title="Select visible" /></th>
+            <th class="left sticky-stock" data-sort="symbol">Stock</th>
             <th class="left" data-sort="sector">Sector</th>
             <th data-sort="mcapCr">MCap (₹ Cr)</th>
             <th data-sort="cmp">CMP</th>
@@ -333,8 +355,8 @@
       <table>
         <thead>
           <tr>
-            <th class="chk">Track</th>
-            <th class="left">Stock</th>
+            <th class="chk sticky-chk">Track</th>
+            <th class="left sticky-stock">Stock</th>
             <th class="left">Sector</th>
             <th>CMP</th>
             <th>52W High</th>
@@ -418,17 +440,26 @@
       fontSize: Number(localStorage.getItem(FONT_KEY)) || 13,
     };
 
-    const fmtNum = (v, dec = 2) =>
-      v === null || v === undefined || Number.isNaN(Number(v))
-        ? "-"
-        : Number(v).toLocaleString("en-IN", { maximumFractionDigits: dec });
+    const toNum = (v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, ""));
+      return Number.isFinite(n) ? n : null;
+    };
 
-    const fmtPct = (v) =>
-      v === null || v === undefined || Number.isNaN(Number(v))
-        ? "-"
-        : `${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(2)}%`;
+    const fmtNum = (v, dec = 2) => {
+      const n = toNum(v);
+      return n === null ? "-" : n.toLocaleString("en-IN", { maximumFractionDigits: dec });
+    };
 
-    const pctClass = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+    const fmtPct = (v) => {
+      const n = toNum(v);
+      return n === null ? "-" : `${n > 0 ? "+" : ""}${n.toFixed(2)}%`;
+    };
+
+    const pctClass = (v) => {
+      const n = toNum(v);
+      return n > 0 ? "pos" : n < 0 ? "neg" : "";
+    };
 
     const fmtMMYY = (isoDate) => {
       if (!isoDate || isoDate.length < 7) return isoDate || "";
@@ -518,18 +549,24 @@
         .filter((s) => {
           if (cap !== "ALL" && s.cap !== cap) return false;
           if (sec !== "ALL" && s.sector !== sec) return false;
-          if (!Number.isNaN(minUp) && (s.upside52wPct ?? -Infinity) < minUp) return false;
+          const up = toNum(s.upside52wPct);
+          if (!Number.isNaN(minUp) && (up ?? -Infinity) < minUp) return false;
           if (q && !s.symbol.toLowerCase().includes(q) && !(s.name || "").toLowerCase().includes(q)) return false;
           return true;
         })
         .sort((a, b) => {
           const k = state.sortKey;
-          const av = a[k], bv = b[k];
-          if (typeof av === "string" || typeof bv === "string") {
-            return String(av || "").localeCompare(String(bv || "")) * state.sortDir;
+          if (k === "symbol" || k === "sector") {
+            const cmp = String(a[k] || "").localeCompare(String(b[k] || "")) * state.sortDir;
+            if (cmp !== 0) return cmp;
+          } else {
+            const dir = k === "mcapCr" ? -1 : state.sortDir;
+            const na = toNum(a[k]) ?? -Infinity;
+            const nb = toNum(b[k]) ?? -Infinity;
+            if (na !== nb) return (na - nb) * dir;
           }
-          const na = av ?? -Infinity, nb = bv ?? -Infinity;
-          return (na - nb) * state.sortDir;
+          // Always keep MCap descending as tie-breaker
+          return (toNum(b.mcapCr) ?? -Infinity) - (toNum(a.mcapCr) ?? -Infinity);
         });
     }
 
@@ -538,8 +575,8 @@
       const body = document.getElementById("screenerBody");
       body.innerHTML = rows.map((s) => `
         <tr>
-          <td class="chk"><input type="checkbox" class="row-chk" data-sym="${s.symbol}" ${state.tracked.has(s.symbol) ? "checked" : ""} /></td>
-          <td class="left"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
+          <td class="chk sticky-chk"><input type="checkbox" class="row-chk" data-sym="${s.symbol}" ${state.tracked.has(s.symbol) ? "checked" : ""} /></td>
+          <td class="left sticky-stock"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
           <td class="left">${s.sector || "-"}</td>
           <td>${fmtNum(s.mcapCr, 0)}</td>
           <td>${fmtNum(s.cmp)}</td>
@@ -564,7 +601,10 @@
         </tr>
       `).join("");
 
-      document.getElementById("metaInfo").textContent = `${rows.length} / ${state.stocks.length} stocks (sorted by MCap desc)`;
+      const dirLabel = state.sortKey === "mcapCr" || state.sortDir === -1 ? "desc" : "asc";
+      document.getElementById("metaInfo").textContent =
+        `${rows.length} / ${state.stocks.length} stocks (sorted by ${state.sortKey} ${dirLabel})`;
+
       body.querySelectorAll(".row-chk").forEach((cb) => {
         cb.addEventListener("change", (e) => toggleTrack(e.target.dataset.sym, e.target.checked));
       });
@@ -574,13 +614,15 @@
     }
 
     function renderTrack() {
-      const items = state.stocks.filter((s) => state.tracked.has(s.symbol));
+      const items = state.stocks
+        .filter((s) => state.tracked.has(s.symbol))
+        .sort((a, b) => (toNum(b.mcapCr) ?? -Infinity) - (toNum(a.mcapCr) ?? -Infinity));
       const body = document.getElementById("trackBody");
       document.getElementById("trackMeta").textContent = `${items.length} stocks tracked`;
       body.innerHTML = items.map((s) => `
         <tr>
-          <td class="chk"><input type="checkbox" class="trk-chk" data-sym="${s.symbol}" checked /></td>
-          <td class="left"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
+          <td class="chk sticky-chk"><input type="checkbox" class="trk-chk" data-sym="${s.symbol}" checked /></td>
+          <td class="left sticky-stock"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
           <td class="left">${s.sector || "-"}</td>
           <td>${fmtNum(s.cmp)}</td>
           <td>${fmtNum(s.high52w)}</td>
@@ -751,7 +793,7 @@
         ["200 DMA", fmtNum(stock.dma200), stock.aboveDma200],
         ["52W High", `₹${fmtNum(stock.high52w)}`],
         ["ATH", `₹${fmtNum(stock.ath)}`],
-        ["% Upside", fmtPct(stock.upside52wPct), stock.upside52wPct > 0],
+        ["% Upside", fmtPct(stock.upside52wPct), (toNum(stock.upside52wPct) ?? 0) > 0],
         ["Vol / 20D", `${fmtNum(stock.volume, 0)} / ${stock.volRatio20d ?? "-"}`],
       ];
       document.getElementById("fundTechBody").innerHTML = rows.map(([k, v, hit]) => `
@@ -807,14 +849,29 @@
       document.querySelectorAll("th[data-sort]").forEach((th) => {
         th.onclick = () => {
           const k = th.dataset.sort;
-          state.sortDir = state.sortKey === k ? -state.sortDir : -1;
-          state.sortKey = k;
+          if (k === "mcapCr") {
+            state.sortKey = "mcapCr";
+            state.sortDir = -1;
+          } else {
+            state.sortDir = state.sortKey === k ? -state.sortDir : -1;
+            state.sortKey = k;
+          }
           renderScreener();
         };
       });
       ["searchInput", "capFilter", "sectorFilter", "minUpside"].forEach((id) => {
         document.getElementById(id).addEventListener("input", renderScreener);
         document.getElementById(id).addEventListener("change", renderScreener);
+      });
+      document.getElementById("selectAllVisible").addEventListener("change", (e) => {
+        const checked = e.target.checked;
+        getFilteredScreener().forEach((s) => {
+          if (checked) state.tracked.add(s.symbol);
+          else state.tracked.delete(s.symbol);
+        });
+        saveTracked();
+        renderTabs();
+        renderScreener();
       });
       document.getElementById("clearTracked").onclick = () => {
         state.tracked.clear();
