@@ -154,12 +154,12 @@
     }
     .detail-grid {
       display: grid;
-      grid-template-columns: 1.35fr 0.65fr;
-      gap: 12px;
+      grid-template-columns: 1.15fr 0.9fr 0.95fr;
+      gap: 10px;
       align-items: start;
       margin-bottom: 12px;
     }
-    @media (max-width: 820px) {
+    @media (max-width: 980px) {
       .detail-grid { grid-template-columns: 1fr; }
     }
     .panel-card {
@@ -184,6 +184,11 @@
       position: static;
       padding: 5px 10px;
       font-size: 12px;
+    }
+    .kv-table td.val {
+      max-width: 120px;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .chart-box {
       background: var(--panel);
@@ -341,6 +346,16 @@
           <tbody id="fyTableBody"></tbody>
         </table>
       </div>
+
+      <div class="panel-card">
+        <div class="panel-title">Returns & CAGR</div>
+        <table class="kv-table">
+          <thead>
+            <tr><th class="left">Period</th><th>Return %</th></tr>
+          </thead>
+          <tbody id="retCagrBody"></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="chart-box" id="chartContainer">
@@ -358,8 +373,8 @@
     const state = {
       stocks: [],
       tracked: new Set(JSON.parse(localStorage.getItem(TRACK_KEY) || "[]")),
-      openTabs: [], // array of stock symbols
-      activeTab: "screener", // "screener" | "track" | SYMBOL
+      openTabs: [],
+      activeTab: "screener",
       sortKey: "mcapCr",
       sortDir: -1,
     };
@@ -575,7 +590,6 @@
 
       const coords = pts.map(([, p], i) => `${xAt(i).toFixed(1)},${yAt(Number(p)).toFixed(1)}`).join(" ");
 
-      // Y-axis ticks (4 ticks)
       const yTicks = [0, 0.33, 0.67, 1].map((t) => {
         const val = minP + t * span;
         const y = yAt(val);
@@ -585,7 +599,6 @@
         `;
       }).join("");
 
-      // X-axis ticks (up to 6 evenly spaced mmyy labels)
       const xTickCount = Math.min(6, pts.length);
       const xTicks = [];
       for (let k = 0; k < xTickCount; k++) {
@@ -665,24 +678,22 @@
       const rows = [
         ["CMP", `₹${fmtNum(stock.cmp)}`],
         ["MCap (₹ Cr)", fmtNum(stock.mcapCr, 0)],
-        ["PE Ratio", fmtNum(stock.pe)],
-        ["ROE %", stock.roe != null ? `${fmtNum(stock.roe)}%` : "-"],
-        ["ROCE %", stock.roce != null ? `${fmtNum(stock.roce)}%` : "-"],
+        ["PE", fmtNum(stock.pe)],
+        ["ROE", stock.roe != null ? `${fmtNum(stock.roe)}%` : "-"],
+        ["ROCE", stock.roce != null ? `${fmtNum(stock.roce)}%` : "-"],
         ["20 DMA", fmtNum(stock.dma20), stock.aboveDma20],
         ["50 DMA", fmtNum(stock.dma50), stock.aboveDma50],
         ["100 DMA", fmtNum(stock.dma100), stock.aboveDma100],
         ["200 DMA", fmtNum(stock.dma200), stock.aboveDma200],
         ["52W High", `₹${fmtNum(stock.high52w)}`],
-        ["All-Time High", `₹${fmtNum(stock.ath)}`],
-        ["% Upside (52W)", fmtPct(stock.upside52wPct), stock.upside52wPct > 0],
-        ["Volume / 20D Ratio", `${fmtNum(stock.volume, 0)} / ${stock.volRatio20d ?? "-"}`],
-        ["1M / 3M / 6M / 1Y", `${fmtPct(stock.ret1m)} | ${fmtPct(stock.ret3m)} | ${fmtPct(stock.ret6m)} | ${fmtPct(stock.ret1y)}`],
-        ["3Y / 5Y CAGR", `${fmtPct(stock.cagr3y)} | ${fmtPct(stock.cagr5y)}`],
+        ["ATH", `₹${fmtNum(stock.ath)}`],
+        ["% Upside", fmtPct(stock.upside52wPct), stock.upside52wPct > 0],
+        ["Vol / 20D", `${fmtNum(stock.volume, 0)} / ${stock.volRatio20d ?? "-"}`],
       ];
       document.getElementById("fundTechBody").innerHTML = rows.map(([k, v, hit]) => `
         <tr>
           <td class="left" style="color:var(--muted);">${k}</td>
-          <td class="${hit ? "dma-hit" : ""}">${v}</td>
+          <td class="val ${hit ? "dma-hit" : ""}">${v}</td>
         </tr>
       `).join("");
 
@@ -691,6 +702,18 @@
       document.getElementById("fyTableBody").innerHTML = fyKeys.length
         ? fyKeys.map((k) => `<tr><td class="left">${k}</td><td class="${pctClass(fy[k])}">${fmtPct(fy[k])}</td></tr>`).join("")
         : `<tr><td class="left" colspan="2">No FY return data</td></tr>`;
+
+      const retRows = [
+        ["1M", stock.ret1m],
+        ["3M", stock.ret3m],
+        ["6M", stock.ret6m],
+        ["1Y", stock.ret1y],
+        ["3Y CAGR", stock.cagr3y],
+        ["5Y CAGR", stock.cagr5y],
+      ];
+      document.getElementById("retCagrBody").innerHTML = retRows.map(([k, v]) => `
+        <tr><td class="left">${k}</td><td class="${pctClass(v)}">${fmtPct(v)}</td></tr>
+      `).join("");
 
       const dateInput = document.getElementById("chartStartDate");
       const history = stock.history || [];
