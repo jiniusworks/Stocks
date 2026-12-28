@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import math
 import os
@@ -5,7 +7,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
@@ -24,15 +25,25 @@ NSE_HEADERS = {
     ),
     "Accept": "application/json,text/plain,*/*",
     "Accept-Language": "en-US,en;q=0.9",
-    "Referer": "https://www.nseindia.com/",
+    "Accept-Encoding": "gzip, deflate, br",
+    "Referer": "https://www.nseindia.com/market-data/live-equity-market",
+    "Connection": "keep-alive",
 }
 
 INDEX_URLS = [
     "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20500",
     "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20NEXT%2050",
     "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20MIDCAP%20150",
-    "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20SMALLCAP%250",
+    "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20SMALLCAP%20250",
     "https://www.nseindia.com/api/equity-stockIndices?index=NIFTY%20MICROCAP%20250",
+]
+
+ARCHIVE_CSV_URLS = [
+    "https://archives.nseindia.com/content/indices/ind_nifty500list.csv",
+    "https://archives.nseindia.com/content/indices/ind_niftynext50list.csv",
+    "https://archives.nseindia.com/content/indices/ind_niftymidcap150list.csv",
+    "https://archives.nseindia.com/content/indices/ind_niftysmallcap250list.csv",
+    "https://nsearchives.nseindia.com/content/indices/ind_niftymicrocap250_list.csv",
 ]
 
 FALLBACK_SYMBOLS = [
@@ -75,23 +86,25 @@ def fetch_nse_universe(limit: int = 1000) -> list[dict]:
     session = requests.Session()
     session.headers.update(NSE_HEADERS)
     try:
-        session.get("https://www.nseindia.com/", timeout=10)
-    except Exception:
-        pass
+        session.get("https://www.nseindia.com/", timeout=12)
+        time.sleep(0.6)
+    except Exception as exc:
+        print(f"[universe] warm-up request failed: {exc}")
 
     seen = {}
+
+    # 1. Live NSE index JSON APIs
     for url in INDEX_URLS:
-        fixed_url = url.replace("SMALLCAP%250", "SMALLCAP%20250")
         try:
-            resp = session.get(fixed_url, timeout=15)
+            resp = session.get(url, timeout=15)
             if resp.status_code != 200:
+                print(f"[universe] JSON {url.split('=')[-1]} -> HTTP {resp.status_code}")
                 continue
             data = resp.json().get("data", [])
+            added = 0
             for item in data:
                 sym = (item.get("symbol") or "").strip().upper()
-                if not sym or sym.startswith("NIFTY"):
-                    continue
-                if sym in seen:
+                if not sym or sym.startswith("NIFTY") or sym in seen:
                     continue
                 meta = item.get("meta") or {}
                 ffmc = safe_float(item.get("ffmc"), 2) or 0.0
@@ -101,10 +114,43 @@ def fetch_nse_universe(limit: int = 1000) -> list[dict]:
                     "sector": meta.get("industry") or item.get("industry") or "Others",
                     "ffmc": ffmc,
                 }
-        except Exception:
-            continue
+                added += 1
+            print(f"[universe] JSON {url.split('=')[-1]} -> +{added} (total {len(seen)})")
+        except Exception as exc:
+            print(f"[universe] JSON error for {url}: {exc}")
 
+    # 2. NSE index constituent CSV archives fallback
+    if len(seen) < 50:
+        csv_headers = {
+            "User-Agent": NSE_HEADERS["User-Agent"],
+            "Accept": "text/csv,text/plain,*/*",
+        }
+        for idx, url in enumerate(ARCHIVE_CSV_URLS):
+            try:
+                resp = requests.get(url, headers=csv_headers, timeout=20)
+                if resp.status_code != 200:
+                    print(f"[universe] CSV {url.split('/')[-1]} -> HTTP {resp.status_code}")
+                    continue
+                reader = csv.DictReader(io.StringIO(resp.text))
+                added = 0
+                for row in reader:
+                    sym = (row.get("Symbol") or row.get("SYMBOL") or "").strip().upper()
+                    if not sym or sym in seen:
+                        continue
+                    seen[sym] = {
+                        "symbol": sym,
+                        "name": (row.get("Company Name") or sym).strip(),
+                        "sector": (row.get("Industry") or "Others").strip(),
+                        "ffmc": float((5 - idx) * 10000 - added),
+                    }
+                    added += 1
+                print(f"[universe] CSV {url.split('/')[-1]} -> +{added} (total {len(seen)})")
+            except Exception as exc:
+                print(f"[universe] CSV error for {url}: {exc}")
+
+    # 3. Last-resort fallback (10 stocks)
     if not seen:
+        print("[universe] WARNING: all NSE sources failed; using 10-stock fallback")
         return [
             {"symbol": s, "name": n, "sector": sec, "ffmc": float(1000 - i)}
             for i, (s, n, sec) in enumerate(FALLBACK_SYMBOLS)
@@ -174,7 +220,11 @@ def compute_metrics(meta: dict, rank: int, hist_df: pd.DataFrame, info: dict) ->
     if len(close) < 20:
         return None
 
-    volume = hist_df["Volume"].reindex(close.index).fillna(0) if "Volume" in hist_df.columns else pd.Series(0, index=close.index)
+    volume = (
+        hist_df["Volume"].reindex(close.index).fillna(0)
+        if "Volume" in hist_df.columns
+        else pd.Series(0, index=close.index)
+    )
 
     cmp = float(close.iloc[-1])
     last_dt = pd.Timestamp(close.index[-1])
@@ -282,6 +332,7 @@ def extract_ticker_df(bulk_df: pd.DataFrame, yf_sym: str, n_tickers: int) -> pd.
 def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     universe = fetch_nse_universe(MAX_STOCKS)
+    print(f"[main] fetched universe: {len(universe)} symbols")
     results = []
 
     for start in range(0, len(universe), BATCH_SIZE):
