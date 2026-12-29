@@ -520,7 +520,7 @@
       compareInvestment: 100000,
       activeTab: "screener",
       sortKey: "mcapCr",
-      sortDir: -1,
+      sortDir: -1, // -1 = descending, 1 = ascending
       fontSize: Number(localStorage.getItem(FONT_KEY)) || 13,
       pollTimer: null,
     };
@@ -532,6 +532,8 @@
       const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, ""));
       return Number.isFinite(n) ? n : null;
     };
+
+    const getMcapCr = (s) => toNum(s.mcapCr ?? s.marketCapCr ?? s.mcap ?? s.marketCap);
 
     const fmtNum = (v, dec = 2) => {
       const n = toNum(v);
@@ -745,6 +747,9 @@
       const sec = document.getElementById("sectorFilter").value;
       const minUp = parseFloat(document.getElementById("minUpside").value);
 
+      const sortKey = state.sortKey || "mcapCr";
+      const sortDir = sortKey === "mcapCr" ? -1 : state.sortDir;
+
       return state.stocks
         .filter((s) => {
           if (cap !== "ALL" && s.cap !== cap) return false;
@@ -755,30 +760,32 @@
           return true;
         })
         .sort((a, b) => {
-          const k = state.sortKey;
-          if (k.startsWith("fy:")) {
-            const fy = k.slice(3);
+          if (sortKey.startsWith("fy:")) {
+            const fy = sortKey.slice(3);
             const na = toNum(a.fyReturns?.[fy]) ?? -Infinity;
             const nb = toNum(b.fyReturns?.[fy]) ?? -Infinity;
-            if (na !== nb) return (na - nb) * state.sortDir;
-          } else if (k === "symbol" || k === "sector") {
-            const cmp = String(a[k] || "").localeCompare(String(b[k] || "")) * state.sortDir;
+            if (na !== nb) return (nb - na) * -sortDir;
+          } else if (sortKey === "symbol" || sortKey === "sector") {
+            const cmp = String(a[sortKey] || "").localeCompare(String(b[sortKey] || "")) * sortDir;
             if (cmp !== 0) return cmp;
-          } else if (k === "cmp") {
+          } else if (sortKey === "cmp") {
             const na = getLatestCmp(a) ?? -Infinity;
             const nb = getLatestCmp(b) ?? -Infinity;
-            if (na !== nb) return (na - nb) * state.sortDir;
-          } else if (k === "cagr10y") {
+            if (na !== nb) return (nb - na) * -sortDir;
+          } else if (sortKey === "cagr10y") {
             const na = getCagr10y(a) ?? -Infinity;
             const nb = getCagr10y(b) ?? -Infinity;
-            if (na !== nb) return (na - nb) * state.sortDir;
+            if (na !== nb) return (nb - na) * -sortDir;
+          } else if (sortKey === "mcapCr") {
+            const na = getMcapCr(a) ?? -Infinity;
+            const nb = getMcapCr(b) ?? -Infinity;
+            if (na !== nb) return nb - na; // strictly descending
           } else {
-            const dir = k === "mcapCr" ? -1 : state.sortDir;
-            const na = toNum(a[k]) ?? -Infinity;
-            const nb = toNum(b[k]) ?? -Infinity;
-            if (na !== nb) return (na - nb) * dir;
+            const na = toNum(a[sortKey]) ?? -Infinity;
+            const nb = toNum(b[sortKey]) ?? -Infinity;
+            if (na !== nb) return (nb - na) * -sortDir;
           }
-          return (toNum(b.mcapCr) ?? -Infinity) - (toNum(a.mcapCr) ?? -Infinity);
+          return (getMcapCr(b) ?? -Infinity) - (getMcapCr(a) ?? -Infinity);
         });
     }
 
@@ -786,6 +793,7 @@
       const rows = getFilteredScreener();
       const body = document.getElementById("screenerBody");
       body.innerHTML = rows.map((s) => {
+        const mcap = getMcapCr(s);
         const cmp = getLatestCmp(s);
         const cagr10y = getCagr10y(s);
         const fyCells = screenerFyCols
@@ -796,7 +804,7 @@
             <td class="chk sticky-chk"><input type="checkbox" class="row-chk" data-sym="${s.symbol}" ${state.tracked.has(s.symbol) ? "checked" : ""} /></td>
             <td class="left sticky-stock"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
             <td class="left">${s.sector || "-"}</td>
-            <td>${fmtNum(s.mcapCr, 0)}</td>
+            <td>${fmtNum(mcap, 0)}</td>
             <td title="Price as of ${s.priceAsOf || '-'}">${fmtNum(cmp)}</td>
             ${dmaCell(s.dma20, s.aboveDma20)}
             ${dmaCell(s.dma50, s.aboveDma50)}
@@ -838,7 +846,7 @@
     function renderTrack() {
       const items = state.stocks
         .filter((s) => state.tracked.has(s.symbol))
-        .sort((a, b) => (toNum(b.mcapCr) ?? -Infinity) - (toNum(a.mcapCr) ?? -Infinity));
+        .sort((a, b) => (getMcapCr(b) ?? -Infinity) - (getMcapCr(a) ?? -Infinity));
       const body = document.getElementById("trackBody");
       document.getElementById("trackMeta").textContent = `${items.length} stocks tracked`;
       body.innerHTML = items.map((s) => `
@@ -1093,11 +1101,12 @@
         document.getElementById("detailTitle").textContent = `Stock not found: ${symbol}`;
         return;
       }
+      const mcap = getMcapCr(stock);
       const cmp = getLatestCmp(stock);
       const cagr10y = getCagr10y(stock);
       document.getElementById("detailTitle").textContent = `${stock.symbol} — ${stock.name || ""}`;
       document.getElementById("detailSub").textContent =
-        `Sector: ${stock.sector || "-"} | Cap: ${stock.cap || "-"} (#${stock.rank || "-"}) | MCap: ₹${fmtNum(stock.mcapCr, 0)} Cr | As of: ${stock.priceAsOf || "-"}`;
+        `Sector: ${stock.sector || "-"} | Cap: ${stock.cap || "-"} (#${stock.rank || "-"}) | MCap: ₹${fmtNum(mcap, 0)} Cr | As of: ${stock.priceAsOf || "-"}`;
 
       const chk = document.getElementById("detailTrackChk");
       chk.checked = state.tracked.has(stock.symbol);
@@ -1106,7 +1115,7 @@
       const rows = [
         ["CMP", `₹${fmtNum(cmp)}`],
         ["Price As Of", stock.priceAsOf || "-"],
-        ["MCap (₹ Cr)", fmtNum(stock.mcapCr, 0)],
+        ["MCap (₹ Cr)", fmtNum(mcap, 0)],
         ["PE", fmtNum(stock.pe)],
         ["ROE", stock.roe != null ? `${fmtNum(stock.roe)}%` : "-"],
         ["ROCE", stock.roce != null ? `${fmtNum(stock.roce)}%` : "-"],
@@ -1276,7 +1285,7 @@
         const csv = [
           cols.join(","),
           ...rows.map((r) => cols.map((c) => {
-            const val = c === "cmp" ? getLatestCmp(r) : (c === "cagr10y" ? getCagr10y(r) : (c.startsWith("FY") ? r.fyReturns?.[c] : r[c]));
+            const val = c === "cmp" ? getLatestCmp(r) : (c === "mcapCr" ? getMcapCr(r) : (c === "cagr10y" ? getCagr10y(r) : (c.startsWith("FY") ? r.fyReturns?.[c] : r[c])));
             return JSON.stringify(val ?? "");
           }).join(",")),
         ].join("\n");
