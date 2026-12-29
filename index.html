@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NiftyPulse Screener</title>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root {
       --bg: #0b1020;
@@ -125,17 +124,6 @@
       padding: 5px 8px;
       font-weight: 700;
       min-width: 34px;
-    }
-    .auth-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 3px 10px;
-      font-size: 11px;
-      color: var(--muted);
     }
     .controls {
       padding: 8px 12px;
@@ -311,15 +299,6 @@
       z-index: 10;
       white-space: nowrap;
     }
-    .login-gate {
-      max-width: 460px;
-      margin: 64px auto;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 24px;
-      text-align: center;
-    }
     .hidden { display: none; }
   </style>
 </head>
@@ -339,21 +318,10 @@
       </div>
       <button id="exportCsv" type="button">Export CSV</button>
       <button id="themeToggle" type="button">Theme</button>
-      <span id="userPill" class="auth-pill hidden"></span>
-      <button id="signOutBtn" type="button" class="hidden">Sign out</button>
     </div>
   </header>
 
-  <div id="loginGate" class="login-gate">
-    <h2 style="margin:0 0 8px;">Sign in with Gmail</h2>
-    <p style="margin:0 0 16px;color:var(--muted);font-size:13px;">
-      Tracked stocks, open tabs, and Compare CAGR assumptions are isolated per Gmail account on this device.
-    </p>
-    <div id="gsiBtnWrap" style="display:flex;justify-content:center;margin-bottom:12px;"></div>
-    <div id="authNotice" style="color:var(--muted);font-size:11px;"></div>
-  </div>
-
-  <div id="appShell" class="hidden">
+  <div id="appShell">
     <div id="screenerView">
       <div class="controls">
         <input id="searchInput" type="search" placeholder="Search symbol / name..." />
@@ -503,12 +471,10 @@
   </div>
 
   <script>
-    const GOOGLE_CLIENT_ID = "YOUR_GOOGLE_CLIENT_ID";
-    const SESSION_KEY = "niftypulse_google_session_v1";
+    const STATE_KEY = "niftypulse_state_v1";
     const FONT_KEY = "niftypulse_font_v1";
 
     const state = {
-      user: null, // { email, name, sub }
       stocks: [],
       updatedAt: null,
       tracked: new Set(),
@@ -559,14 +525,9 @@
       return `${isoDate.slice(5, 7)}${isoDate.slice(2, 4)}`;
     };
 
-    function userStorageKey() {
-      const id = (state.user?.email || state.user?.sub || "anon").toLowerCase();
-      return `niftypulse_user_${encodeURIComponent(id)}_v1`;
-    }
-
-    function loadUserState() {
+    function loadState() {
       try {
-        const raw = JSON.parse(localStorage.getItem(userStorageKey()) || "{}");
+        const raw = JSON.parse(localStorage.getItem(STATE_KEY) || "{}");
         state.tracked = new Set(Array.isArray(raw.tracked) ? raw.tracked : []);
         state.openTabs = Array.isArray(raw.openTabs) ? raw.openTabs : [];
         state.compareTickers = Array.isArray(raw.compareTickers) ? raw.compareTickers.slice(0, 5) : [];
@@ -579,76 +540,13 @@
       }
     }
 
-    function saveUserState() {
-      if (!state.user) return;
-      localStorage.setItem(userStorageKey(), JSON.stringify({
+    function saveState() {
+      localStorage.setItem(STATE_KEY, JSON.stringify({
         tracked: [...state.tracked],
         openTabs: state.openTabs,
         compareTickers: state.compareTickers,
         compareCagr: state.compareCagr,
       }));
-    }
-
-    function parseJwtPayload(jwt) {
-      const part = jwt.split(".")[1];
-      const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
-      return JSON.parse(atob(base64));
-    }
-
-    function setAuthenticatedUser(user) {
-      state.user = user;
-      localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-      loadUserState();
-      document.getElementById("loginGate").classList.add("hidden");
-      document.getElementById("appShell").classList.remove("hidden");
-      document.getElementById("userPill").textContent = user.email;
-      document.getElementById("userPill").classList.remove("hidden");
-      document.getElementById("signOutBtn").classList.remove("hidden");
-      switchTab("screener");
-      renderScreener();
-    }
-
-    function signOut() {
-      state.user = null;
-      localStorage.removeItem(SESSION_KEY);
-      if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
-      document.getElementById("appShell").classList.add("hidden");
-      document.getElementById("userPill").classList.add("hidden");
-      document.getElementById("signOutBtn").classList.add("hidden");
-      document.getElementById("loginGate").classList.remove("hidden");
-    }
-
-    function initGoogleAuth() {
-      const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
-      if (saved?.email) {
-        setAuthenticatedUser(saved);
-      }
-      const notice = document.getElementById("authNotice");
-      if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID === "YOUR_GOOGLE_CLIENT_ID") {
-        notice.textContent = "Configure GOOGLE_CLIENT_ID in index.html to enable Google Sign-In.";
-        return;
-      }
-      const tryInit = () => {
-        if (!window.google?.accounts?.id) return setTimeout(tryInit, 200);
-        google.accounts.id.initialize({
-          client_id: GOOGLE_CLIENT_ID,
-          callback: (res) => {
-            const payload = parseJwtPayload(res.credential);
-            if (!payload.email || payload.email_verified === false) return;
-            setAuthenticatedUser({
-              email: payload.email,
-              name: payload.name || payload.email,
-              sub: payload.sub,
-            });
-          },
-        });
-        google.accounts.id.renderButton(document.getElementById("gsiBtnWrap"), {
-          theme: "outline",
-          size: "large",
-          text: "signin_with",
-        });
-      };
-      tryInit();
     }
 
     function getLast5FyKeys(stocks) {
@@ -667,14 +565,14 @@
     function toggleTrack(symbol, checked) {
       if (checked) state.tracked.add(symbol);
       else state.tracked.delete(symbol);
-      saveUserState();
+      saveState();
       renderTabs();
       if (state.activeTab === "track") renderTrack();
     }
 
     function openStockTab(symbol) {
       if (!state.openTabs.includes(symbol)) state.openTabs.push(symbol);
-      saveUserState();
+      saveState();
       switchTab(symbol);
     }
 
@@ -683,7 +581,7 @@
       const idx = state.openTabs.indexOf(symbol);
       if (idx === -1) return;
       state.openTabs.splice(idx, 1);
-      saveUserState();
+      saveState();
       if (state.activeTab === symbol) {
         state.activeTab = state.openTabs[idx - 1] || state.openTabs[0] || "screener";
       }
@@ -888,7 +786,7 @@
       document.querySelectorAll("[data-rm]").forEach((el) => {
         el.onclick = () => {
           state.compareTickers = state.compareTickers.filter((t) => t !== el.dataset.rm);
-          saveUserState();
+          saveState();
           renderTabs();
           renderCompare();
         };
@@ -930,7 +828,7 @@
       body.querySelectorAll("[data-cagr]").forEach((inp) => {
         inp.oninput = () => {
           state.compareCagr[inp.dataset.cagr] = parseFloat(inp.value) || 0;
-          saveUserState();
+          saveState();
           renderCompare();
         };
       });
@@ -1145,12 +1043,10 @@
         state.stocks.map((s) => `<option value="${s.symbol}">${s.symbol}</option>`).join("");
 
       renderScreenerHeader();
-      if (state.user) {
-        if (state.activeTab === "screener") renderScreener();
-        if (state.activeTab === "track") renderTrack();
-        if (state.activeTab === "compare") renderCompare();
-        if (!["screener", "track", "compare"].includes(state.activeTab)) renderDetail(state.activeTab);
-      }
+      if (state.activeTab === "screener") renderScreener();
+      if (state.activeTab === "track") renderTrack();
+      if (state.activeTab === "compare") renderCompare();
+      if (!["screener", "track", "compare"].includes(state.activeTab)) renderDetail(state.activeTab);
     }
 
     function configurePolling(enabled) {
@@ -1162,10 +1058,10 @@
     }
 
     async function init() {
+      loadState();
       applyFontSize(state.fontSize);
-      initGoogleAuth();
+      renderTabs();
 
-      document.getElementById("signOutBtn").onclick = signOut;
       document.getElementById("fontMinus").onclick = () => applyFontSize(state.fontSize - 1);
       document.getElementById("fontPlus").onclick = () => applyFontSize(state.fontSize + 1);
       document.getElementById("themeToggle").onclick = () => {
@@ -1189,13 +1085,13 @@
       document.getElementById("selectAllVisible").addEventListener("change", (e) => {
         const checked = e.target.checked;
         getFilteredScreener().forEach((s) => (checked ? state.tracked.add(s.symbol) : state.tracked.delete(s.symbol)));
-        saveUserState();
+        saveState();
         renderTabs();
         renderScreener();
       });
       document.getElementById("clearTracked").onclick = () => {
         state.tracked.clear();
-        saveUserState();
+        saveState();
         renderTabs();
         renderTrack();
         renderScreener();
@@ -1206,13 +1102,13 @@
         if (state.compareTickers.length >= 5) return alert("Max 5 stocks can be compared at a time.");
         state.compareTickers.push(sym);
         if (state.compareCagr[sym] == null) state.compareCagr[sym] = 15;
-        saveUserState();
+        saveState();
         renderTabs();
         renderCompare();
       };
       document.getElementById("compareClearBtn").onclick = () => {
         state.compareTickers = [];
-        saveUserState();
+        saveState();
         renderTabs();
         renderCompare();
       };
