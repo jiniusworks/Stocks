@@ -1,40 +1,75 @@
-name: Update Near-Real-Time NSE Stocks JSON
+name: Update NiftyPulse Stocks (Intraday)
 
 on:
   schedule:
-    # Every 30 minutes Mon-Fri, roughly 09:15-15:45 IST (03:45-10:15 UTC)
-    - cron: '45/30 3-9 * * 1-5'
-    - cron: '0,15 10 * * 1-5'
+    # NSE/BSE trading hours: 09:15–15:30 IST (03:45–10:00 UTC), Monday–Friday
+    - cron: "*/15 3-9 * * 1-5"
+    - cron: "0 10 * * 1-5"
   workflow_dispatch:
+
+concurrency:
+  group: update-niftypulse-stocks
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
-concurrency:
-  group: update-stocks-json
-  cancel-in-progress: true
-
 jobs:
-  build-data:
+  update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v6
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          python-version: '3.12'
+          fetch-depth: 1
 
-      - run: pip install --upgrade pip && pip install yfinance pandas numpy requests
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
 
-      - run: python scripts/update_stocks.py
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install requests pandas numpy yfinance
+          fi
 
-      - name: Commit updated stocks.json if changed
+      - name: Run intraday stock pipeline
+        env:
+          TZ: Asia/Kolkata
+          MARKET_SESSION: intraday
+        run: python scripts/update_stocks.py
+
+      - name: Verify data/stocks.json
+        run: |
+          python - <<'EOF'
+          import json, os, sys
+          path = "data/stocks.json"
+          if not os.path.exists(path):
+              sys.exit("Missing data/stocks.json")
+          with open(path, "r", encoding="utf-8") as f:
+              payload = json.load(f)
+          stocks = payload.get("stocks") or []
+          if not stocks:
+              sys.exit("data/stocks.json has no stocks")
+          print(f"Verified {len(stocks)} stocks in {path}")
+          EOF
+
+      - name: Commit and push updated data/stocks.json
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/stocks.json
-          if ! git diff --staged --quiet; then
-            git commit -m "chore: update NSE stocks.json [skip ci]"
+          if git diff --cached --quiet; then
+            echo "No changes to data/stocks.json"
+          else
+            STAMP="$(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST')"
+            git commit -m "chore: intraday stocks.json update (${STAMP})"
+            git pull --rebase --autostash origin "$(git rev-parse --abbrev-ref HEAD)"
             git push
           fi

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NiftyPulse Screener</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root {
       --bg: #0b1020;
@@ -125,6 +126,17 @@
       font-weight: 700;
       min-width: 34px;
     }
+    .auth-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 11px;
+      color: var(--muted);
+    }
     .controls {
       padding: 8px 12px;
       display: flex;
@@ -137,7 +149,7 @@
     .meta { color: var(--muted); font-size: 12px; margin-left: auto; }
     .table-wrap { overflow: auto; max-height: calc(100vh - 118px); }
     table { width: 100%; border-collapse: collapse; min-width: 1520px; }
-    #trackView table { min-width: 1120px; }
+    #trackView table, #compareView table { min-width: 980px; }
     th, td {
       padding: 6px 8px;
       border-bottom: 1px solid var(--border);
@@ -156,7 +168,6 @@
     th.left, td.left { text-align: left; }
     th.chk, td.chk { width: 34px; min-width: 34px; text-align: center; cursor: default; }
 
-    /* Pin checkbox + Stock columns when scrolling horizontally */
     th.sticky-chk, td.sticky-chk {
       position: sticky;
       left: 0;
@@ -192,6 +203,27 @@
     .dma-hit { background: var(--good-bg); color: var(--good-text); font-weight: 600; }
     .pos { color: var(--good-text); }
     .neg { color: var(--bad-text); }
+    .cagr-input { width: 76px; text-align: right; padding: 3px 6px; }
+    .compare-picker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      padding: 10px 12px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--accent);
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 12px;
+      font-weight: 600;
+    }
     .detail-wrap {
       max-width: 1160px;
       margin: 12px auto;
@@ -279,6 +311,15 @@
       z-index: 10;
       white-space: nowrap;
     }
+    .login-gate {
+      max-width: 460px;
+      margin: 64px auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      text-align: center;
+    }
     .hidden { display: none; }
   </style>
 </head>
@@ -289,156 +330,196 @@
       <div class="tabs" id="mainTabs"></div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;">
+        <input type="checkbox" id="autoRefreshChk" /> 5m Live
+      </label>
       <div class="font-scale-group" title="Adjust table font size">
         <button id="fontMinus" class="font-scale-btn" type="button">A-</button>
         <button id="fontPlus" class="font-scale-btn" type="button">A+</button>
       </div>
       <button id="exportCsv" type="button">Export CSV</button>
       <button id="themeToggle" type="button">Theme</button>
+      <span id="userPill" class="auth-pill hidden"></span>
+      <button id="signOutBtn" type="button" class="hidden">Sign out</button>
     </div>
   </header>
 
-  <div id="screenerView">
-    <div class="controls">
-      <input id="searchInput" type="search" placeholder="Search symbol / name..." />
-      <select id="capFilter">
-        <option value="ALL">All Caps</option>
-        <option value="Large Cap">Large Cap (1–100)</option>
-        <option value="Mid Cap">Mid Cap (101–250)</option>
-        <option value="Small Cap">Small Cap (251–500)</option>
-        <option value="Micro Cap">Micro Cap (501–1000)</option>
-      </select>
-      <select id="sectorFilter"><option value="ALL">All Sectors</option></select>
-      <input id="minUpside" type="number" step="1" placeholder="Min % Upside" style="width:115px;" />
-      <span class="meta" id="metaInfo">Loading...</span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr id="screenerHead">
-            <th class="chk sticky-chk"><input type="checkbox" id="selectAllVisible" title="Select visible" /></th>
-            <th class="left sticky-stock" data-sort="symbol">Stock</th>
-            <th class="left" data-sort="sector">Sector</th>
-            <th data-sort="mcapCr">MCap (₹ Cr)</th>
-            <th data-sort="cmp">CMP</th>
-            <th data-sort="dma20">20 DMA</th>
-            <th data-sort="dma50">50 DMA</th>
-            <th data-sort="dma100">100 DMA</th>
-            <th data-sort="dma200">200 DMA</th>
-            <th data-sort="high52w">52W High</th>
-            <th data-sort="ath">ATH</th>
-            <th data-sort="upside52wPct">% Upside</th>
-            <th data-sort="volume">Vol</th>
-            <th data-sort="volRatio20d">Vol/20D</th>
-            <th data-sort="pe">PE</th>
-            <th data-sort="roe">ROE %</th>
-            <th data-sort="roce">ROCE %</th>
-            <th data-sort="ret1m">1M</th>
-            <th data-sort="ret3m">3M</th>
-            <th data-sort="ret6m">6M</th>
-            <th data-sort="ret1y">1Y</th>
-            <th data-sort="cagr3y">3Y CAGR</th>
-            <th data-sort="cagr5y">5Y CAGR</th>
-          </tr>
-        </thead>
-        <tbody id="screenerBody"></tbody>
-      </table>
-    </div>
+  <div id="loginGate" class="login-gate">
+    <h2 style="margin:0 0 8px;">Sign in with Gmail</h2>
+    <p style="margin:0 0 16px;color:var(--muted);font-size:13px;">
+      Tracked stocks, open tabs, and Compare CAGR assumptions are isolated per Gmail account on this device.
+    </p>
+    <div id="gsiBtnWrap" style="display:flex;justify-content:center;margin-bottom:12px;"></div>
+    <div id="authNotice" style="color:var(--muted);font-size:11px;"></div>
   </div>
 
-  <div id="trackView" class="hidden">
-    <div class="controls">
-      <span style="font-weight:600;">Tracked Stocks</span>
-      <button id="clearTracked" type="button">Clear Tracked</button>
-      <span class="meta" id="trackMeta"></span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th class="chk sticky-chk">Track</th>
-            <th class="left sticky-stock">Stock</th>
-            <th class="left">Sector</th>
-            <th>CMP</th>
-            <th>52W High</th>
-            <th>% Upside (52W)</th>
-            <th>20 DMA</th>
-            <th>50 DMA</th>
-            <th>100 DMA</th>
-            <th>200 DMA</th>
-            <th>Vol</th>
-            <th>Vol/20D</th>
-          </tr>
-        </thead>
-        <tbody id="trackBody"></tbody>
-      </table>
-    </div>
-  </div>
-
-  <div id="detailView" class="detail-wrap hidden">
-    <div class="detail-head">
-      <div>
-        <h2 id="detailTitle" style="margin:0;font-size:17px;"></h2>
-        <div id="detailSub" style="color:var(--muted);margin-top:2px;font-size:12px;"></div>
+  <div id="appShell" class="hidden">
+    <div id="screenerView">
+      <div class="controls">
+        <input id="searchInput" type="search" placeholder="Search symbol / name..." />
+        <select id="capFilter">
+          <option value="ALL">All Caps</option>
+          <option value="Large Cap">Large Cap (1–100)</option>
+          <option value="Mid Cap">Mid Cap (101–250)</option>
+          <option value="Small Cap">Small Cap (251–500)</option>
+          <option value="Micro Cap">Micro Cap (501–1000)</option>
+        </select>
+        <select id="sectorFilter"><option value="ALL">All Sectors</option></select>
+        <input id="minUpside" type="number" step="1" placeholder="Min % Upside" style="width:115px;" />
+        <span class="meta" id="metaInfo">Loading...</span>
       </div>
-      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
-        <input type="checkbox" id="detailTrackChk" /> Track this stock
-      </label>
-    </div>
-
-    <div class="detail-grid">
-      <div class="panel-card">
-        <div class="panel-title">Fundamentals & Technicals</div>
-        <table class="kv-table">
-          <tbody id="fundTechBody"></tbody>
-        </table>
-      </div>
-
-      <div class="panel-card">
-        <div class="panel-title">FY Returns (Apr–Mar)</div>
-        <table class="kv-table">
+      <div class="table-wrap">
+        <table>
           <thead>
-            <tr><th class="left">FY</th><th>Return %</th></tr>
+            <tr id="screenerHead">
+              <th class="chk sticky-chk"><input type="checkbox" id="selectAllVisible" title="Select visible" /></th>
+              <th class="left sticky-stock" data-sort="symbol">Stock</th>
+              <th class="left" data-sort="sector">Sector</th>
+              <th data-sort="mcapCr">MCap (₹ Cr)</th>
+              <th data-sort="cmp">CMP</th>
+              <th data-sort="dma20">20 DMA</th>
+              <th data-sort="dma50">50 DMA</th>
+              <th data-sort="dma100">100 DMA</th>
+              <th data-sort="dma200">200 DMA</th>
+              <th data-sort="high52w">52W High</th>
+              <th data-sort="ath">ATH</th>
+              <th data-sort="upside52wPct">% Upside</th>
+              <th data-sort="volume">Vol</th>
+              <th data-sort="volRatio20d">Vol/20D</th>
+              <th data-sort="pe">PE</th>
+              <th data-sort="roe">ROE %</th>
+              <th data-sort="roce">ROCE %</th>
+              <th data-sort="ret1m">1M</th>
+              <th data-sort="ret3m">3M</th>
+              <th data-sort="ret6m">6M</th>
+              <th data-sort="ret1y">1Y</th>
+              <th data-sort="cagr3y">3Y CAGR</th>
+              <th data-sort="cagr5y">5Y CAGR</th>
+            </tr>
           </thead>
-          <tbody id="fyTableBody"></tbody>
-        </table>
-      </div>
-
-      <div class="panel-card">
-        <div class="panel-title">Returns & CAGR</div>
-        <table class="kv-table">
-          <thead>
-            <tr><th class="left">Period</th><th>Return %</th></tr>
-          </thead>
-          <tbody id="retCagrBody"></tbody>
+          <tbody id="screenerBody"></tbody>
         </table>
       </div>
     </div>
 
-    <div class="chart-box" id="chartContainer">
-      <div class="chart-bar">
-        <label>Start Date: <input type="date" id="chartStartDate" /></label>
-        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-          <input type="checkbox" id="showVolumeChk" checked /> Volume
+    <div id="trackView" class="hidden">
+      <div class="controls">
+        <span style="font-weight:600;">Tracked Stocks</span>
+        <button id="clearTracked" type="button">Clear Tracked</button>
+        <span class="meta" id="trackMeta"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="chk sticky-chk">Track</th>
+              <th class="left sticky-stock">Stock</th>
+              <th class="left">Sector</th>
+              <th>CMP</th>
+              <th>52W High</th>
+              <th>% Upside (52W)</th>
+              <th>20 DMA</th>
+              <th>50 DMA</th>
+              <th>100 DMA</th>
+              <th>200 DMA</th>
+              <th>Vol</th>
+              <th>Vol/20D</th>
+            </tr>
+          </thead>
+          <tbody id="trackBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="compareView" class="hidden">
+      <div class="compare-picker">
+        <select id="compareSelect"><option value="">Select ticker to add (max 5)...</option></select>
+        <button id="compareAddBtn" type="button">Add</button>
+        <button id="compareClearBtn" type="button">Clear</button>
+        <div id="compareChips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        <span class="meta" id="compareMeta">0 / 5 selected</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr id="compareHead">
+              <th class="left">Stock</th>
+              <th>CMP</th>
+              <th>Future % CAGR</th>
+              <th>3Y Price</th>
+              <th>5Y Price</th>
+              <th>10Y Price</th>
+            </tr>
+          </thead>
+          <tbody id="compareBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="detailView" class="detail-wrap hidden">
+      <div class="detail-head">
+        <div>
+          <h2 id="detailTitle" style="margin:0;font-size:17px;"></h2>
+          <div id="detailSub" style="color:var(--muted);margin-top:2px;font-size:12px;"></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;">
+          <input type="checkbox" id="detailTrackChk" /> Track this stock
         </label>
-        <span id="chartRangeInfo" style="color:var(--muted);"></span>
       </div>
-      <svg id="priceSvg" class="price-chart" viewBox="0 0 920 210"></svg>
-      <div id="chartTooltip" class="chart-tooltip"></div>
+
+      <div class="detail-grid">
+        <div class="panel-card">
+          <div class="panel-title">Fundamentals & Technicals</div>
+          <table class="kv-table"><tbody id="fundTechBody"></tbody></table>
+        </div>
+        <div class="panel-card">
+          <div class="panel-title">FY Returns (Apr–Mar)</div>
+          <table class="kv-table">
+            <thead><tr><th class="left">FY</th><th>Return %</th></tr></thead>
+            <tbody id="fyTableBody"></tbody>
+          </table>
+        </div>
+        <div class="panel-card">
+          <div class="panel-title">Returns & CAGR</div>
+          <table class="kv-table">
+            <thead><tr><th class="left">Period</th><th>Return %</th></tr></thead>
+            <tbody id="retCagrBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="chart-box" id="chartContainer">
+        <div class="chart-bar">
+          <label>Start Date: <input type="date" id="chartStartDate" /></label>
+          <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="showVolumeChk" checked /> Volume
+          </label>
+          <span id="chartRangeInfo" style="color:var(--muted);"></span>
+        </div>
+        <svg id="priceSvg" class="price-chart" viewBox="0 0 920 210"></svg>
+        <div id="chartTooltip" class="chart-tooltip"></div>
+      </div>
     </div>
   </div>
 
   <script>
-    const TRACK_KEY = "niftypulse_tracked_v1";
+    const GOOGLE_CLIENT_ID = "YOUR_GOOGLE_CLIENT_ID";
+    const SESSION_KEY = "niftypulse_google_session_v1";
     const FONT_KEY = "niftypulse_font_v1";
+
     const state = {
+      user: null, // { email, name, sub }
       stocks: [],
-      tracked: new Set(JSON.parse(localStorage.getItem(TRACK_KEY) || "[]")),
+      updatedAt: null,
+      tracked: new Set(),
       openTabs: [],
+      compareTickers: [],
+      compareCagr: {}, // symbol -> % CAGR
       activeTab: "screener",
       sortKey: "mcapCr",
       sortDir: -1,
       fontSize: Number(localStorage.getItem(FONT_KEY)) || 13,
+      pollTimer: null,
     };
 
     let screenerFyCols = [];
@@ -478,11 +559,101 @@
       return `${isoDate.slice(5, 7)}${isoDate.slice(2, 4)}`;
     };
 
+    function userStorageKey() {
+      const id = (state.user?.email || state.user?.sub || "anon").toLowerCase();
+      return `niftypulse_user_${encodeURIComponent(id)}_v1`;
+    }
+
+    function loadUserState() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(userStorageKey()) || "{}");
+        state.tracked = new Set(Array.isArray(raw.tracked) ? raw.tracked : []);
+        state.openTabs = Array.isArray(raw.openTabs) ? raw.openTabs : [];
+        state.compareTickers = Array.isArray(raw.compareTickers) ? raw.compareTickers.slice(0, 5) : [];
+        state.compareCagr = raw.compareCagr && typeof raw.compareCagr === "object" ? raw.compareCagr : {};
+      } catch {
+        state.tracked = new Set();
+        state.openTabs = [];
+        state.compareTickers = [];
+        state.compareCagr = {};
+      }
+    }
+
+    function saveUserState() {
+      if (!state.user) return;
+      localStorage.setItem(userStorageKey(), JSON.stringify({
+        tracked: [...state.tracked],
+        openTabs: state.openTabs,
+        compareTickers: state.compareTickers,
+        compareCagr: state.compareCagr,
+      }));
+    }
+
+    function parseJwtPayload(jwt) {
+      const part = jwt.split(".")[1];
+      const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      return JSON.parse(atob(base64));
+    }
+
+    function setAuthenticatedUser(user) {
+      state.user = user;
+      localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+      loadUserState();
+      document.getElementById("loginGate").classList.add("hidden");
+      document.getElementById("appShell").classList.remove("hidden");
+      document.getElementById("userPill").textContent = user.email;
+      document.getElementById("userPill").classList.remove("hidden");
+      document.getElementById("signOutBtn").classList.remove("hidden");
+      switchTab("screener");
+      renderScreener();
+    }
+
+    function signOut() {
+      state.user = null;
+      localStorage.removeItem(SESSION_KEY);
+      if (window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
+      document.getElementById("appShell").classList.add("hidden");
+      document.getElementById("userPill").classList.add("hidden");
+      document.getElementById("signOutBtn").classList.add("hidden");
+      document.getElementById("loginGate").classList.remove("hidden");
+    }
+
+    function initGoogleAuth() {
+      const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+      if (saved?.email) {
+        setAuthenticatedUser(saved);
+      }
+      const notice = document.getElementById("authNotice");
+      if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID === "YOUR_GOOGLE_CLIENT_ID") {
+        notice.textContent = "Configure GOOGLE_CLIENT_ID in index.html to enable Google Sign-In.";
+        return;
+      }
+      const tryInit = () => {
+        if (!window.google?.accounts?.id) return setTimeout(tryInit, 200);
+        google.accounts.id.initialize({
+          client_id: GOOGLE_CLIENT_ID,
+          callback: (res) => {
+            const payload = parseJwtPayload(res.credential);
+            if (!payload.email || payload.email_verified === false) return;
+            setAuthenticatedUser({
+              email: payload.email,
+              name: payload.name || payload.email,
+              sub: payload.sub,
+            });
+          },
+        });
+        google.accounts.id.renderButton(document.getElementById("gsiBtnWrap"), {
+          theme: "outline",
+          size: "large",
+          text: "signin_with",
+        });
+      };
+      tryInit();
+    }
+
     function getLast5FyKeys(stocks) {
       const keySet = new Set();
-      stocks.forEach((s) => {
-        Object.keys(s.fyReturns || {}).forEach((k) => keySet.add(k));
-      });
+      stocks.forEach((s) => Object.keys(s.fyReturns || {}).forEach((k) => keySet.add(k)));
       return [...keySet].sort().slice(-5).reverse();
     }
 
@@ -493,20 +664,17 @@
       localStorage.setItem(FONT_KEY, String(clamped));
     }
 
-    function saveTracked() {
-      localStorage.setItem(TRACK_KEY, JSON.stringify([...state.tracked]));
-    }
-
     function toggleTrack(symbol, checked) {
       if (checked) state.tracked.add(symbol);
       else state.tracked.delete(symbol);
-      saveTracked();
+      saveUserState();
       renderTabs();
       if (state.activeTab === "track") renderTrack();
     }
 
     function openStockTab(symbol) {
       if (!state.openTabs.includes(symbol)) state.openTabs.push(symbol);
+      saveUserState();
       switchTab(symbol);
     }
 
@@ -515,6 +683,7 @@
       const idx = state.openTabs.indexOf(symbol);
       if (idx === -1) return;
       state.openTabs.splice(idx, 1);
+      saveUserState();
       if (state.activeTab === symbol) {
         state.activeTab = state.openTabs[idx - 1] || state.openTabs[0] || "screener";
       }
@@ -526,6 +695,7 @@
       const baseTabs = [
         `<button type="button" class="tab-btn ${state.activeTab === "screener" ? "active" : ""}" data-tab="screener">Screener</button>`,
         `<button type="button" class="tab-btn ${state.activeTab === "track" ? "active" : ""}" data-tab="track">Track (${state.tracked.size})</button>`,
+        `<button type="button" class="tab-btn ${state.activeTab === "compare" ? "active" : ""}" data-tab="compare">Compare (${state.compareTickers.length}/5)</button>`,
       ];
       const stockTabs = state.openTabs.map((sym) => `
         <button type="button" class="tab-btn ${state.activeTab === sym ? "active" : ""}" data-tab="${sym}">
@@ -548,10 +718,12 @@
       renderTabs();
       document.getElementById("screenerView").classList.toggle("hidden", tab !== "screener");
       document.getElementById("trackView").classList.toggle("hidden", tab !== "track");
-      const isStock = tab !== "screener" && tab !== "track";
+      document.getElementById("compareView").classList.toggle("hidden", tab !== "compare");
+      const isStock = !["screener", "track", "compare"].includes(tab);
       document.getElementById("detailView").classList.toggle("hidden", !isStock);
 
       if (tab === "track") renderTrack();
+      if (tab === "compare") renderCompare();
       if (isStock) renderDetail(tab);
     }
 
@@ -617,10 +789,7 @@
       const body = document.getElementById("screenerBody");
       body.innerHTML = rows.map((s) => {
         const fyCells = screenerFyCols
-          .map((fy) => {
-            const val = s.fyReturns?.[fy];
-            return `<td class="${pctClass(val)}">${fmtPct(val)}</td>`;
-          })
+          .map((fy) => `<td class="${pctClass(s.fyReturns?.[fy])}">${fmtPct(s.fyReturns?.[fy])}</td>`)
           .join("");
         return `
           <tr>
@@ -653,8 +822,9 @@
       }).join("");
 
       const dirLabel = state.sortKey === "mcapCr" || state.sortDir === -1 ? "desc" : "asc";
+      const upd = state.updatedAt ? ` · updated ${state.updatedAt}` : "";
       document.getElementById("metaInfo").textContent =
-        `${rows.length} / ${state.stocks.length} stocks (sorted by ${state.sortKey} ${dirLabel})`;
+        `${rows.length} / ${state.stocks.length} stocks (sorted by ${state.sortKey} ${dirLabel})${upd}`;
 
       body.querySelectorAll(".row-chk").forEach((cb) => {
         cb.addEventListener("change", (e) => toggleTrack(e.target.dataset.sym, e.target.checked));
@@ -698,6 +868,74 @@
       });
     }
 
+    function renderCompare() {
+      const fyCols = getLast5FyKeys(state.stocks);
+      const head = document.getElementById("compareHead");
+      head.innerHTML = `
+        <th class="left">Stock</th>
+        <th>CMP</th>
+        ${fyCols.map((fy) => `<th>${fy}</th>`).join("")}
+        <th>Future % CAGR</th>
+        <th>3Y Price</th>
+        <th>5Y Price</th>
+        <th>10Y Price</th>
+      `;
+
+      document.getElementById("compareMeta").textContent = `${state.compareTickers.length} / 5 selected`;
+      document.getElementById("compareChips").innerHTML = state.compareTickers.map((sym) => `
+        <span class="chip">${sym} <span class="tab-close" data-rm="${sym}">×</span></span>
+      `).join("");
+      document.querySelectorAll("[data-rm]").forEach((el) => {
+        el.onclick = () => {
+          state.compareTickers = state.compareTickers.filter((t) => t !== el.dataset.rm);
+          saveUserState();
+          renderTabs();
+          renderCompare();
+        };
+      });
+
+      const body = document.getElementById("compareBody");
+      const rows = state.compareTickers
+        .map((sym) => state.stocks.find((s) => s.symbol === sym))
+        .filter(Boolean);
+
+      if (!rows.length) {
+        body.innerHTML = `<tr><td class="left" colspan="${fyCols.length + 6}" style="color:var(--muted);">Select up to 5 tickers above to compare FY returns and projected prices.</td></tr>`;
+        return;
+      }
+
+      body.innerHTML = rows.map((s) => {
+        const cmp = toNum(s.cmp);
+        const cagr = toNum(state.compareCagr[s.symbol]) ?? 15;
+        const proj = (yrs) => cmp == null ? "-" : `₹${fmtNum(cmp * Math.pow(1 + cagr / 100, yrs), 0)}`;
+        const fyCells = fyCols
+          .map((fy) => `<td class="${pctClass(s.fyReturns?.[fy])}">${fmtPct(s.fyReturns?.[fy])}</td>`)
+          .join("");
+        return `
+          <tr>
+            <td class="left"><button type="button" class="stock-link" data-open="${s.symbol}">${s.symbol}</button></td>
+            <td>₹${fmtNum(cmp)}</td>
+            ${fyCells}
+            <td><input type="number" step="0.5" class="cagr-input" data-cagr="${s.symbol}" value="${cagr}" /></td>
+            <td>${proj(3)}</td>
+            <td>${proj(5)}</td>
+            <td>${proj(10)}</td>
+          </tr>
+        `;
+      }).join("");
+
+      body.querySelectorAll("[data-open]").forEach((btn) => {
+        btn.onclick = () => openStockTab(btn.dataset.open);
+      });
+      body.querySelectorAll("[data-cagr]").forEach((inp) => {
+        inp.oninput = () => {
+          state.compareCagr[inp.dataset.cagr] = parseFloat(inp.value) || 0;
+          saveUserState();
+          renderCompare();
+        };
+      });
+    }
+
     function renderPriceChart(stock, startDateStr) {
       const svg = document.getElementById("priceSvg");
       const tooltip = document.getElementById("chartTooltip");
@@ -718,13 +956,11 @@
       const minP = Math.min(...prices);
       const maxP = Math.max(...prices);
       const span = maxP - minP || 1;
-
       const rawMaxV = Math.max(...vols, 0);
       const scaleMaxV = rawMaxV > 0 ? rawMaxV * 1.15 : 1;
 
       const w = 920, h = 210;
       svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-
       const padL = 64, padR = 64, padT = 14, padB = 28;
       const plotW = w - padL - padR;
       const plotH = h - padT - padB;
@@ -761,7 +997,6 @@
         : "";
 
       const coords = pts.map(([, p], i) => `${xAt(i).toFixed(1)},${yAt(Number(p)).toFixed(1)}`).join(" ");
-
       const yTicks = [0, 0.33, 0.67, 1].map((t) => {
         const val = minP + t * span;
         const y = yAt(val);
@@ -805,21 +1040,18 @@
         const rect = svg.getBoundingClientRect();
         const relX = ((e.clientX - rect.left) / rect.width) * w;
         const clamped = Math.max(padL, Math.min(w - padR, relX));
-        const ratio = (clamped - padL) / plotW;
-        const idx = Math.round(ratio * (pts.length - 1));
+        const idx = Math.round(((clamped - padL) / plotW) * (pts.length - 1));
         const row = pts[idx];
         const [dt, px] = row;
         const vol = Math.max(0, Number(row[2] ?? 0));
         const cx = xAt(idx);
         const cy = yAt(Number(px));
-
         hoverLine.setAttribute("x1", cx);
         hoverLine.setAttribute("x2", cx);
         hoverLine.style.display = "block";
         hoverDot.setAttribute("cx", cx);
         hoverDot.setAttribute("cy", cy);
         hoverDot.style.display = "block";
-
         tooltip.innerHTML = `<strong>${dt}</strong><br/>₹${fmtNum(px)}<br/>Vol: ${fmtVolShort(vol)} (${fmtNum(vol, 0)})`;
         tooltip.style.display = "block";
         const contRect = container.getBoundingClientRect();
@@ -842,7 +1074,6 @@
         document.getElementById("detailTitle").textContent = `Stock not found: ${symbol}`;
         return;
       }
-
       document.getElementById("detailTitle").textContent = `${stock.symbol} — ${stock.name || ""}`;
       document.getElementById("detailSub").textContent =
         `Sector: ${stock.sector || "-"} | Cap: ${stock.cap || "-"} (#${stock.rank || "-"}) | MCap: ₹${fmtNum(stock.mcapCr, 0)} Cr`;
@@ -867,10 +1098,7 @@
         ["Vol / 20D", `${fmtNum(stock.volume, 0)} / ${stock.volRatio20d ?? "-"}`],
       ];
       document.getElementById("fundTechBody").innerHTML = rows.map(([k, v, hit]) => `
-        <tr>
-          <td class="left" style="color:var(--muted);">${k}</td>
-          <td class="val ${hit ? "dma-hit" : ""}">${v}</td>
-        </tr>
+        <tr><td class="left" style="color:var(--muted);">${k}</td><td class="val ${hit ? "dma-hit" : ""}">${v}</td></tr>
       `).join("");
 
       const fy = stock.fyReturns || {};
@@ -880,12 +1108,8 @@
         : `<tr><td class="left" colspan="2">No FY return data</td></tr>`;
 
       const retRows = [
-        ["1M", stock.ret1m],
-        ["3M", stock.ret3m],
-        ["6M", stock.ret6m],
-        ["1Y", stock.ret1y],
-        ["3Y CAGR", stock.cagr3y],
-        ["5Y CAGR", stock.cagr5y],
+        ["1M", stock.ret1m], ["3M", stock.ret3m], ["6M", stock.ret6m],
+        ["1Y", stock.ret1y], ["3Y CAGR", stock.cagr3y], ["5Y CAGR", stock.cagr5y],
       ];
       document.getElementById("retCagrBody").innerHTML = retRows.map(([k, v]) => `
         <tr><td class="left">${k}</td><td class="${pctClass(v)}">${fmtPct(v)}</td></tr>
@@ -897,35 +1121,64 @@
       if (history.length) {
         dateInput.min = history[0][0];
         dateInput.max = history[history.length - 1][0];
-        const defaultIdx = Math.max(0, history.length - 52);
-        dateInput.value = history[defaultIdx][0];
+        dateInput.value = history[Math.max(0, history.length - 52)][0];
       }
       dateInput.onchange = () => renderPriceChart(stock, dateInput.value);
       volChk.onchange = () => renderPriceChart(stock, dateInput.value);
       renderPriceChart(stock, dateInput.value);
     }
 
+    async function fetchStocksFeed() {
+      const res = await fetch("data/stocks.json", { cache: "no-store" });
+      const payload = await res.json();
+      state.stocks = payload.stocks || [];
+      state.updatedAt = payload.updatedAt || payload.generatedAt || new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+
+      const secSel = document.getElementById("sectorFilter");
+      const curSec = secSel.value;
+      const sectors = [...new Set(state.stocks.map((s) => s.sector).filter(Boolean))].sort();
+      secSel.innerHTML = `<option value="ALL">All Sectors</option>` + sectors.map((sec) => `<option value="${sec}">${sec}</option>`).join("");
+      if (sectors.includes(curSec)) secSel.value = curSec;
+
+      const cmpSel = document.getElementById("compareSelect");
+      cmpSel.innerHTML = `<option value="">Select ticker to add (max 5)...</option>` +
+        state.stocks.map((s) => `<option value="${s.symbol}">${s.symbol}</option>`).join("");
+
+      renderScreenerHeader();
+      if (state.user) {
+        if (state.activeTab === "screener") renderScreener();
+        if (state.activeTab === "track") renderTrack();
+        if (state.activeTab === "compare") renderCompare();
+        if (!["screener", "track", "compare"].includes(state.activeTab)) renderDetail(state.activeTab);
+      }
+    }
+
+    function configurePolling(enabled) {
+      if (state.pollTimer) clearInterval(state.pollTimer);
+      state.pollTimer = null;
+      if (enabled) {
+        state.pollTimer = setInterval(() => fetchStocksFeed().catch(() => {}), 5 * 60 * 1000);
+      }
+    }
+
     async function init() {
       applyFontSize(state.fontSize);
-      renderTabs();
+      initGoogleAuth();
 
+      document.getElementById("signOutBtn").onclick = signOut;
       document.getElementById("fontMinus").onclick = () => applyFontSize(state.fontSize - 1);
       document.getElementById("fontPlus").onclick = () => applyFontSize(state.fontSize + 1);
-
       document.getElementById("themeToggle").onclick = () => {
         const cur = document.documentElement.getAttribute("data-theme");
         document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
       };
+      document.getElementById("autoRefreshChk").onchange = (e) => configurePolling(e.target.checked);
+
       document.querySelectorAll("th[data-sort]").forEach((th) => {
         th.onclick = () => {
           const k = th.dataset.sort;
-          if (k === "mcapCr") {
-            state.sortKey = "mcapCr";
-            state.sortDir = -1;
-          } else {
-            state.sortDir = state.sortKey === k ? -state.sortDir : -1;
-            state.sortKey = k;
-          }
+          if (k === "mcapCr") { state.sortKey = "mcapCr"; state.sortDir = -1; }
+          else { state.sortDir = state.sortKey === k ? -state.sortDir : -1; state.sortKey = k; }
           renderScreener();
         };
       });
@@ -935,20 +1188,33 @@
       });
       document.getElementById("selectAllVisible").addEventListener("change", (e) => {
         const checked = e.target.checked;
-        getFilteredScreener().forEach((s) => {
-          if (checked) state.tracked.add(s.symbol);
-          else state.tracked.delete(s.symbol);
-        });
-        saveTracked();
+        getFilteredScreener().forEach((s) => (checked ? state.tracked.add(s.symbol) : state.tracked.delete(s.symbol)));
+        saveUserState();
         renderTabs();
         renderScreener();
       });
       document.getElementById("clearTracked").onclick = () => {
         state.tracked.clear();
-        saveTracked();
+        saveUserState();
         renderTabs();
         renderTrack();
         renderScreener();
+      };
+      document.getElementById("compareAddBtn").onclick = () => {
+        const sym = document.getElementById("compareSelect").value;
+        if (!sym || state.compareTickers.includes(sym)) return;
+        if (state.compareTickers.length >= 5) return alert("Max 5 stocks can be compared at a time.");
+        state.compareTickers.push(sym);
+        if (state.compareCagr[sym] == null) state.compareCagr[sym] = 15;
+        saveUserState();
+        renderTabs();
+        renderCompare();
+      };
+      document.getElementById("compareClearBtn").onclick = () => {
+        state.compareTickers = [];
+        saveUserState();
+        renderTabs();
+        renderCompare();
       };
       document.getElementById("exportCsv").onclick = () => {
         const rows = getFilteredScreener();
@@ -964,21 +1230,7 @@
         a.click();
       };
 
-      const res = await fetch("data/stocks.json", { cache: "no-store" });
-      const payload = await res.json();
-      state.stocks = payload.stocks || [];
-
-      const sectors = [...new Set(state.stocks.map((s) => s.sector).filter(Boolean))].sort();
-      const secSel = document.getElementById("sectorFilter");
-      sectors.forEach((sec) => {
-        const opt = document.createElement("option");
-        opt.value = sec;
-        opt.textContent = sec;
-        secSel.appendChild(opt);
-      });
-
-      renderScreenerHeader();
-      renderScreener();
+      await fetchStocksFeed();
     }
     init();
   </script>
