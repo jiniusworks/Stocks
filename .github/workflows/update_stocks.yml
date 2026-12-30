@@ -1,5 +1,22 @@
 name: Update NiftyPulse Stocks (Intraday)
 
+- name: Probe yfinance MCap fields
+  run: |
+    python3 -c "
+    import json, yfinance as yf
+    stocks = {s['symbol']: s for s in json.load(open('data/stocks.json'))['stocks']}
+    for sym in ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'BHARTIARTL']:
+        t = yf.Ticker(sym + '.NS')
+        try: info = t.info or {}
+        except Exception as e: info = {'err': str(e)}
+        try: fi = dict(t.fast_info)
+        except Exception as e: fi = {'err': str(e)}
+        s = stocks.get(sym, {})
+        print(sym, '| json_mcapCr:', s.get('mcapCr'), '| cmp:', s.get('cmp'),
+              '| info_mcap:', info.get('marketCap'), '| info_curr:', info.get('currency'),
+              '| fi_mcap:', fi.get('market_cap'), '| shares:', info.get('sharesOutstanding'))
+    "
+
 on:
   schedule:
     # NSE/BSE trading hours: 09:15–15:30 IST (03:45–10:00 UTC), Monday–Friday
