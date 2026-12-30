@@ -24,7 +24,7 @@ jobs:
 
 
 
-	- name: Probe yfinance MCap fields
+      - name: Probe yfinance MCap fields
 
 run: python3 - <<'EOF'
 import json
