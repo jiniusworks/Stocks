@@ -26,6 +26,7 @@ UNIVERSE_PATH = DATA_DIR / "universe.json"
 MAX_STOCKS = int(os.getenv("MAX_STOCKS", "1000"))
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "50"))
 FETCH_INFO_LIMIT = int(os.getenv("FETCH_INFO_LIMIT", "1000"))
+RESET_MCAP = os.getenv("RESET_MCAP", "0").strip().lower() in {"1", "true", "yes"}
 
 DEFAULT_UNIVERSE = [
     {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "sector": "Energy", "cap": "Large Cap", "rank": 1},
@@ -96,7 +97,6 @@ def raw_to_inr_crores(raw_val, fx: float) -> float | None:
     if v is None or v <= 0:
         return None
     inr = v * fx
-    # yfinance marketCap for NSE is raw INR (e.g. ~1e9 to ~3e13); convert to ₹ Cr (1e7)
     if inr > 1e7:
         return inr / 1e7
     return inr
@@ -106,28 +106,36 @@ def resolve_mcap_cr(meta: dict, cmp_val, prev: dict, usd_inr: float) -> tuple[fl
     currency = meta.get("currency") or prev.get("currency") or "INR"
     fx = usd_inr if str(currency).upper() == "USD" else 1.0
 
-    # 1. Primary: Ticker.info marketCap
-    info_mcap = raw_to_inr_crores(meta.get("info_market_cap"), fx)
-    if info_mcap is not None and info_mcap > 0:
-        return round(info_mcap, 2), "info"
-
-    # 2. Fallback: fast_info market_cap
-    fast_mcap = raw_to_inr_crores(meta.get("fast_market_cap"), fx)
-    if fast_mcap is not None and fast_mcap > 0:
-        return round(fast_mcap, 2), "fast"
-
-    # 3. Fallback: shares * CMP
     shares = safe_float(meta.get("shares"))
     px = safe_float(cmp_val)
-    if shares is not None and px is not None and shares > 0 and px > 0:
-        return round((shares * px * fx) / 1e7, 2), "derived"
+    derived_cr = (shares * px * fx) / 1e7 if (shares and px and shares > 0 and px > 0) else None
 
-    # 4. Last resort: previous stored mcapCr (already in ₹ Cr)
-    prev_mcap = safe_float(prev.get("mcapCr") or prev.get("marketCapCr") or prev.get("mcap") or prev.get("marketCap"))
-    if prev_mcap is not None and prev_mcap > 0:
-        if prev_mcap > 1e9:
-            return round(prev_mcap / 1e7, 2), "prev_scaled"
-        return round(prev_mcap, 2), "prev"
+    candidates = [
+        ("info", raw_to_inr_crores(meta.get("info_market_cap"), fx)),
+        ("fast", raw_to_inr_crores(meta.get("fast_market_cap"), fx)),
+    ]
+
+    for src, val in candidates:
+        if val is None or val <= 0:
+            continue
+        # Guard against obvious 100x / 1e7x unit glitches when shares * CMP is available
+        if derived_cr and derived_cr > 0:
+            ratio = val / derived_cr
+            if ratio > 25.0 or ratio < 0.04:
+                continue
+        return round(val, 2), src
+
+    if derived_cr is not None and derived_cr > 0:
+        return round(derived_cr, 2), "derived"
+
+    if not RESET_MCAP:
+        prev_mcap = safe_float(
+            prev.get("mcapCr") or prev.get("marketCapCr") or prev.get("mcap") or prev.get("marketCap")
+        )
+        if prev_mcap is not None and prev_mcap > 0:
+            if prev_mcap > 1e9:
+                return round(prev_mcap / 1e7, 2), "prev_scaled"
+            return round(prev_mcap, 2), "prev"
 
     return None, "missing"
 
@@ -416,7 +424,7 @@ def main():
         stocks_out.append({
             "symbol": sym,
             "name": u.get("name") or prev.get("name") or sym,
-            "sector": meta.get("sector") or u.get("sector") or prev.get("sector") or "Other",
+            "sector": u.get("sector") or meta.get("sector") or prev.get("sector") or "Other",
             "cap": u.get("cap") or prev.get("cap") or "Mid Cap",
             "rank": u.get("rank") or prev.get("rank"),
             "mcapCr": mcap_cr,
@@ -472,7 +480,7 @@ def main():
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 
     top_preview = ", ".join(f"{s['symbol']}:{s['mcapCr']}" for s in stocks_out[:8])
-    print(f"Wrote {len(stocks_out)} stocks to {OUTPUT_PATH} (marketOpen={market_open}, usdInr={usd_inr:.2f})")
+    print(f"Wrote {len(stocks_out)} stocks to {OUTPUT_PATH} (marketOpen={market_open}, usdInr={usd_inr:.2f}, resetMcap={RESET_MCAP})")
     print(f"MCap sources: {source_counts}")
     print(f"Top MCap (₹ Cr): {top_preview}")
 
