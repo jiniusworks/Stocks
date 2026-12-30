@@ -5,10 +5,14 @@ Update NiftyPulse data/stocks.json with up to 10Y daily history,
 DMA indicators, 52W/ATH upside, returns, CAGRs, and FY returns.
 """
 
+import csv
+import io
 import json
 import math
 import os
 import sys
+import time as pytime
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -24,9 +28,21 @@ OUTPUT_PATH = DATA_DIR / "stocks.json"
 UNIVERSE_PATH = DATA_DIR / "universe.json"
 
 MAX_STOCKS = int(os.getenv("MAX_STOCKS", "1000"))
-BATCH_SIZE = int(os.getenv("BATCH_SIZE", "50"))
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "40"))
+BATCH_SLEEP_SEC = float(os.getenv("BATCH_SLEEP_SEC", "1.5"))
 FETCH_INFO_LIMIT = int(os.getenv("FETCH_INFO_LIMIT", "1000"))
+INFO_WORKERS = int(os.getenv("INFO_WORKERS", "4"))
+INFO_SLEEP_MS = float(os.getenv("INFO_SLEEP_MS", "80"))
 RESET_MCAP = os.getenv("RESET_MCAP", "0").strip().lower() in {"1", "true", "yes"}
+AUTO_UNIVERSE = os.getenv("AUTO_UNIVERSE", "0").strip().lower() in {"1", "true", "yes"}
+KEEP_EXISTING = os.getenv("KEEP_EXISTING", "0").strip().lower() in {"1", "true", "yes"}
+
+NSE_CSV_SOURCES = [
+    "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
+    "https://nsearchives.nseindia.com/content/indices/ind_niftymidcap150list.csv",
+    "https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250list.csv",
+    "https://nsearchives.nseindia.com/content/indices/ind_niftymicrocap250_list.csv",
+]
 
 DEFAULT_UNIVERSE = [
     {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "sector": "Energy", "cap": "Large Cap", "rank": 1},
@@ -118,7 +134,6 @@ def resolve_mcap_cr(meta: dict, cmp_val, prev: dict, usd_inr: float) -> tuple[fl
     for src, val in candidates:
         if val is None or val <= 0:
             continue
-        # Guard against obvious 100x / 1e7x unit glitches when shares * CMP is available
         if derived_cr and derived_cr > 0:
             ratio = val / derived_cr
             if ratio > 25.0 or ratio < 0.04:
@@ -140,16 +155,74 @@ def resolve_mcap_cr(meta: dict, cmp_val, prev: dict, usd_inr: float) -> tuple[fl
     return None, "missing"
 
 
-def load_universe() -> list[dict]:
+def fetch_auto_universe() -> list[dict]:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "text/csv,text/plain,*/*",
+    }
+    seen = {}
+    for idx, url in enumerate(NSE_CSV_SOURCES):
+        try:
+            r = requests.get(url, headers=headers, timeout=15)
+            if not r.ok:
+                continue
+            reader = csv.DictReader(io.StringIO(r.text))
+            for row in reader:
+                sym = (row.get("Symbol") or row.get("SYMBOL") or "").strip().upper()
+                if not sym or sym in seen:
+                    continue
+                cap = "Large Cap" if idx == 0 and len(seen) < 100 else (
+                    "Mid Cap" if len(seen) < 250 else ("Small Cap" if len(seen) < 500 else "Micro Cap")
+                )
+                seen[sym] = {
+                    "symbol": sym,
+                    "name": (row.get("Company Name") or sym).strip(),
+                    "sector": (row.get("Industry") or "Other").strip(),
+                    "cap": cap,
+                    "rank": len(seen) + 1,
+                }
+                if len(seen) >= MAX_STOCKS:
+                    break
+        except Exception as exc:
+            print(f"Warning: NSE CSV fetch failed ({url}): {exc}", file=sys.stderr)
+        if len(seen) >= MAX_STOCKS:
+            break
+    return list(seen.values())
+
+
+def load_universe(existing: dict[str, dict]) -> list[dict]:
     if UNIVERSE_PATH.exists():
         try:
             with open(UNIVERSE_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
             rows = data.get("stocks") if isinstance(data, dict) else data
             if isinstance(rows, list) and rows:
+                print(f"Universe source: {UNIVERSE_PATH} ({len(rows)} rows, cap={MAX_STOCKS})")
                 return rows[:MAX_STOCKS]
         except Exception as exc:
             print(f"Warning: failed reading {UNIVERSE_PATH}: {exc}", file=sys.stderr)
+
+    if AUTO_UNIVERSE:
+        auto_rows = fetch_auto_universe()
+        if auto_rows:
+            print(f"Universe source: NSE CSV auto-fetch ({len(auto_rows)} rows)")
+            return auto_rows[:MAX_STOCKS]
+
+    if KEEP_EXISTING and len(existing) > len(DEFAULT_UNIVERSE):
+        rows = [
+            {
+                "symbol": sym,
+                "name": s.get("name") or sym,
+                "sector": s.get("sector") or "Other",
+                "cap": s.get("cap") or "Mid Cap",
+                "rank": s.get("rank") or i + 1,
+            }
+            for i, (sym, s) in enumerate(existing.items())
+        ]
+        print(f"Universe source: existing stocks.json ({len(rows)} rows, cap={MAX_STOCKS})")
+        return rows[:MAX_STOCKS]
+
+    print(f"Universe source: DEFAULT_UNIVERSE fallback ({len(DEFAULT_UNIVERSE)} rows) — add data/universe.json or set AUTO_UNIVERSE=1")
     return DEFAULT_UNIVERSE[:MAX_STOCKS]
 
 
@@ -248,9 +321,11 @@ def compute_fy_returns(series: pd.Series) -> dict[str, float]:
     return fy_returns
 
 
-def fetch_ticker_meta(sym: str) -> dict:
+def fetch_ticker_meta(sym: str) -> tuple[str, dict]:
     entry = {}
     tkr = yf.Ticker(f"{sym}.NS")
+    if INFO_SLEEP_MS > 0:
+        pytime.sleep(INFO_SLEEP_MS / 1000.0)
     try:
         info = tkr.info or {}
         entry["info_market_cap"] = safe_float(info.get("marketCap"))
@@ -273,7 +348,7 @@ def fetch_ticker_meta(sym: str) -> dict:
             entry["last_price"] = safe_float(get_fi("last_price"))
     except Exception:
         pass
-    return entry
+    return sym, entry
 
 
 def main():
@@ -282,8 +357,8 @@ def main():
     updated_at = now_ist.strftime("%d%b%y %H:%M IST")
     generated_at = now_ist.isoformat()
 
-    universe = load_universe()
     existing = load_existing_stocks()
+    universe = load_universe(existing)
     usd_inr = get_usd_inr_rate()
 
     symbols = [u["symbol"].strip().upper() for u in universe if u.get("symbol")]
@@ -292,7 +367,8 @@ def main():
     daily_map: dict[str, pd.DataFrame] = {}
     intraday_map: dict[str, pd.DataFrame] = {}
 
-    for batch in chunked(nse_tickers, BATCH_SIZE):
+    batches = list(chunked(nse_tickers, BATCH_SIZE))
+    for idx, batch in enumerate(batches):
         batch_str = " ".join(batch)
         try:
             df_10y = yf.download(
@@ -311,7 +387,7 @@ def main():
                 if not sub.empty:
                     daily_map[sym] = sub
         except Exception as exc:
-            print(f"Warning: 10y batch failed ({batch[0]}): {exc}", file=sys.stderr)
+            print(f"Warning: 10y batch {idx+1}/{len(batches)} failed ({batch[0]}): {exc}", file=sys.stderr)
 
         try:
             df_5d = yf.download(
@@ -330,14 +406,26 @@ def main():
                 if not sub.empty:
                     intraday_map[sym] = sub
         except Exception as exc:
-            print(f"Warning: 5d/5m batch failed ({batch[0]}): {exc}", file=sys.stderr)
+            print(f"Warning: 5d/5m batch {idx+1}/{len(batches)} failed ({batch[0]}): {exc}", file=sys.stderr)
 
+        if BATCH_SLEEP_SEC > 0 and idx < len(batches) - 1:
+            pytime.sleep(BATCH_SLEEP_SEC)
+
+    info_targets = symbols[:FETCH_INFO_LIMIT]
     info_cache: dict[str, dict] = {}
-    for sym in symbols[:FETCH_INFO_LIMIT]:
-        info_cache[sym] = fetch_ticker_meta(sym)
+    if info_targets:
+        with ThreadPoolExecutor(max_workers=max(1, INFO_WORKERS)) as pool:
+            futures = [pool.submit(fetch_ticker_meta, sym) for sym in info_targets]
+            for fut in as_completed(futures):
+                try:
+                    sym, entry = fut.result()
+                    info_cache[sym] = entry
+                except Exception:
+                    pass
 
     stocks_out = []
     source_counts: dict[str, int] = {}
+    fetched_prices = 0
 
     for u in universe:
         sym = u["symbol"].strip().upper()
@@ -352,6 +440,7 @@ def main():
         vol_series = pd.Series(dtype=float)
 
         if not df_d.empty and "Close" in df_d.columns:
+            fetched_prices += 1
             df_d = df_d.copy()
             df_d.index = pd.to_datetime(df_d.index)
             if getattr(df_d.index, "tz", None) is not None:
@@ -480,7 +569,7 @@ def main():
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 
     top_preview = ", ".join(f"{s['symbol']}:{s['mcapCr']}" for s in stocks_out[:8])
-    print(f"Wrote {len(stocks_out)} stocks to {OUTPUT_PATH} (marketOpen={market_open}, usdInr={usd_inr:.2f}, resetMcap={RESET_MCAP})")
+    print(f"Wrote {len(stocks_out)} stocks (daily_ok={fetched_prices}) to {OUTPUT_PATH}")
     print(f"MCap sources: {source_counts}")
     print(f"Top MCap (₹ Cr): {top_preview}")
 
