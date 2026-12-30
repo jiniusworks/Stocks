@@ -27,22 +27,39 @@ DATA_DIR = ROOT_DIR / "data"
 OUTPUT_PATH = DATA_DIR / "stocks.json"
 UNIVERSE_PATH = DATA_DIR / "universe.json"
 
+
+def env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 MAX_STOCKS = int(os.getenv("MAX_STOCKS", "1000"))
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "40"))
 BATCH_SLEEP_SEC = float(os.getenv("BATCH_SLEEP_SEC", "1.5"))
 FETCH_INFO_LIMIT = int(os.getenv("FETCH_INFO_LIMIT", "1000"))
 INFO_WORKERS = int(os.getenv("INFO_WORKERS", "4"))
 INFO_SLEEP_MS = float(os.getenv("INFO_SLEEP_MS", "80"))
-RESET_MCAP = os.getenv("RESET_MCAP", "0").strip().lower() in {"1", "true", "yes"}
-AUTO_UNIVERSE = os.getenv("AUTO_UNIVERSE", "0").strip().lower() in {"1", "true", "yes"}
-KEEP_EXISTING = os.getenv("KEEP_EXISTING", "0").strip().lower() in {"1", "true", "yes"}
 
-NSE_CSV_SOURCES = [
+RESET_MCAP = env_bool("RESET_MCAP", False)
+AUTO_UNIVERSE = env_bool("AUTO_UNIVERSE", True)
+KEEP_EXISTING = env_bool("KEEP_EXISTING", True)
+REQUIRE_FULL_UNIVERSE = env_bool("REQUIRE_FULL_UNIVERSE", True)
+
+DEFAULT_NSE_CSV_SOURCES = [
     "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
     "https://nsearchives.nseindia.com/content/indices/ind_niftymidcap150list.csv",
     "https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250list.csv",
     "https://nsearchives.nseindia.com/content/indices/ind_niftymicrocap250_list.csv",
 ]
+
+CUSTOM_CSV_ENV = os.getenv("UNIVERSE_CSV_URLS", "").strip()
+NSE_CSV_SOURCES = (
+    [u.strip() for u in CUSTOM_CSV_ENV.split(",") if u.strip()]
+    if CUSTOM_CSV_ENV
+    else DEFAULT_NSE_CSV_SOURCES
+)
 
 DEFAULT_UNIVERSE = [
     {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "sector": "Energy", "cap": "Large Cap", "rank": 1},
@@ -155,24 +172,40 @@ def resolve_mcap_cr(meta: dict, cmp_val, prev: dict, usd_inr: float) -> tuple[fl
     return None, "missing"
 
 
-def fetch_auto_universe() -> list[dict]:
+def fetch_auto_universe() -> tuple[list[dict], list[str]]:
+    errors: list[str] = []
+    session = requests.Session()
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Accept": "text/csv,text/plain,*/*",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "text/csv,text/html,application/xhtml+xml,*/*",
+        "Referer": "https://www.nseindia.com/",
     }
-    seen = {}
+    try:
+        session.get("https://www.nseindia.com/", headers=headers, timeout=10)
+    except Exception as exc:
+        errors.append(f"warmup:{exc}")
+
+    seen: dict[str, dict] = {}
     for idx, url in enumerate(NSE_CSV_SOURCES):
+        label = url.split("/")[-1] or f"source_{idx}"
         try:
-            r = requests.get(url, headers=headers, timeout=15)
+            r = session.get(url, headers=headers, timeout=15)
             if not r.ok:
+                errors.append(f"{label}:HTTP_{r.status_code}")
                 continue
             reader = csv.DictReader(io.StringIO(r.text))
             for row in reader:
                 sym = (row.get("Symbol") or row.get("SYMBOL") or "").strip().upper()
                 if not sym or sym in seen:
                     continue
-                cap = "Large Cap" if idx == 0 and len(seen) < 100 else (
-                    "Mid Cap" if len(seen) < 250 else ("Small Cap" if len(seen) < 500 else "Micro Cap")
+                cap = (
+                    "Large Cap"
+                    if idx == 0 and len(seen) < 100
+                    else (
+                        "Mid Cap"
+                        if len(seen) < 250
+                        else ("Small Cap" if len(seen) < 500 else "Micro Cap")
+                    )
                 )
                 seen[sym] = {
                     "symbol": sym,
@@ -184,13 +217,16 @@ def fetch_auto_universe() -> list[dict]:
                 if len(seen) >= MAX_STOCKS:
                     break
         except Exception as exc:
-            print(f"Warning: NSE CSV fetch failed ({url}): {exc}", file=sys.stderr)
+            errors.append(f"{label}:{exc}")
         if len(seen) >= MAX_STOCKS:
             break
-    return list(seen.values())
+
+    return list(seen.values()), errors
 
 
-def load_universe(existing: dict[str, dict]) -> list[dict]:
+def load_universe(existing: dict[str, dict]) -> tuple[list[dict], str, list[str]]:
+    errors: list[str] = []
+
     if UNIVERSE_PATH.exists():
         try:
             with open(UNIVERSE_PATH, "r", encoding="utf-8") as f:
@@ -198,17 +234,19 @@ def load_universe(existing: dict[str, dict]) -> list[dict]:
             rows = data.get("stocks") if isinstance(data, dict) else data
             if isinstance(rows, list) and rows:
                 print(f"Universe source: {UNIVERSE_PATH} ({len(rows)} rows, cap={MAX_STOCKS})")
-                return rows[:MAX_STOCKS]
+                return rows[:MAX_STOCKS], "universe_json", errors
         except Exception as exc:
+            msg = f"universe_json:{exc}"
+            errors.append(msg)
             print(f"Warning: failed reading {UNIVERSE_PATH}: {exc}", file=sys.stderr)
 
-    auto_enabled = AUTO_UNIVERSE or os.getenv("AUTO_UNIVERSE", "1").strip().lower() in {"1", "true", "yes"}
-    if auto_enabled:
-        auto_rows = fetch_auto_universe()
+    if AUTO_UNIVERSE:
+        auto_rows, fetch_errors = fetch_auto_universe()
+        errors.extend(fetch_errors)
         if auto_rows:
             print(f"Universe source: NSE CSV auto-fetch ({len(auto_rows)} rows, cap={MAX_STOCKS})")
-            return auto_rows[:MAX_STOCKS]
-        print("::warning::NSE CSV auto-fetch returned 0 rows; check runner 403/timeout logs", file=sys.stderr)
+            return auto_rows[:MAX_STOCKS], "auto_nse", errors
+        print("::warning::NSE CSV auto-fetch returned 0 rows", file=sys.stderr)
 
     if KEEP_EXISTING and len(existing) > len(DEFAULT_UNIVERSE):
         rows = [
@@ -222,33 +260,10 @@ def load_universe(existing: dict[str, dict]) -> list[dict]:
             for i, (sym, s) in enumerate(existing.items())
         ]
         print(f"Universe source: existing stocks.json ({len(rows)} rows, cap={MAX_STOCKS})")
-        return rows[:MAX_STOCKS]
+        return rows[:MAX_STOCKS], "existing_stocks", errors
 
     print(f"::warning::Falling back to DEFAULT_UNIVERSE ({len(DEFAULT_UNIVERSE)} rows)", file=sys.stderr)
-    return DEFAULT_UNIVERSE[:MAX_STOCKS]
-
-    if AUTO_UNIVERSE:
-        auto_rows = fetch_auto_universe()
-        if auto_rows:
-            print(f"Universe source: NSE CSV auto-fetch ({len(auto_rows)} rows)")
-            return auto_rows[:MAX_STOCKS]
-
-    if KEEP_EXISTING and len(existing) > len(DEFAULT_UNIVERSE):
-        rows = [
-            {
-                "symbol": sym,
-                "name": s.get("name") or sym,
-                "sector": s.get("sector") or "Other",
-                "cap": s.get("cap") or "Mid Cap",
-                "rank": s.get("rank") or i + 1,
-            }
-            for i, (sym, s) in enumerate(existing.items())
-        ]
-        print(f"Universe source: existing stocks.json ({len(rows)} rows, cap={MAX_STOCKS})")
-        return rows[:MAX_STOCKS]
-
-    print(f"Universe source: DEFAULT_UNIVERSE fallback ({len(DEFAULT_UNIVERSE)} rows) — add data/universe.json or set AUTO_UNIVERSE=1")
-    return DEFAULT_UNIVERSE[:MAX_STOCKS]
+    return DEFAULT_UNIVERSE[:MAX_STOCKS], "default_fallback", errors
 
 
 def load_existing_stocks() -> dict[str, dict]:
@@ -383,7 +398,28 @@ def main():
     generated_at = now_ist.isoformat()
 
     existing = load_existing_stocks()
-    universe = load_universe(existing)
+    universe, universe_source, universe_errors = load_universe(existing)
+
+    if REQUIRE_FULL_UNIVERSE and len(universe) <= len(DEFAULT_UNIVERSE):
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if not existing:
+            diag_payload = {
+                "generatedAt": generated_at,
+                "updatedAt": updated_at,
+                "marketOpen": market_open,
+                "usdInr": 85.0,
+                "universeSource": universe_source,
+                "universeErrors": universe_errors[:10],
+                "count": 0,
+                "stocks": [],
+            }
+            with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
+                json.dump(diag_payload, f, ensure_ascii=False, separators=(",", ":"))
+        raise RuntimeError(
+            f"Aborting: universe source '{universe_source}' returned {len(universe)} stocks. "
+            f"Errors: {universe_errors[:5]}"
+        )
+
     usd_inr = get_usd_inr_rate()
 
     symbols = [u["symbol"].strip().upper() for u in universe if u.get("symbol")]
@@ -571,6 +607,10 @@ def main():
             "history": history if history else prev.get("history", []),
         })
 
+    if not stocks_out and existing:
+        print("::warning::No stocks produced; preserving existing stocks.json", file=sys.stderr)
+        return
+
     stocks_out.sort(
         key=lambda s: (
             s.get("mcapCr") is not None,
@@ -586,6 +626,8 @@ def main():
         "updatedAt": updated_at,
         "marketOpen": market_open,
         "usdInr": round(usd_inr, 2),
+        "universeSource": universe_source,
+        "universeErrors": universe_errors[:10],
         "count": len(stocks_out),
         "stocks": stocks_out,
     }
