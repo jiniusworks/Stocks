@@ -13,7 +13,6 @@ from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
@@ -26,7 +25,7 @@ UNIVERSE_PATH = DATA_DIR / "universe.json"
 
 MAX_STOCKS = int(os.getenv("MAX_STOCKS", "1000"))
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "50"))
-FETCH_INFO_LIMIT = int(os.getenv("FETCH_INFO_LIMIT", "150"))
+FETCH_INFO_LIMIT = int(os.getenv("FETCH_INFO_LIMIT", "1000"))
 
 DEFAULT_UNIVERSE = [
     {"symbol": "RELIANCE", "name": "Reliance Industries Ltd.", "sector": "Energy", "cap": "Large Cap", "rank": 1},
@@ -92,34 +91,57 @@ def get_usd_inr_rate() -> float:
     return 85.0
 
 
-def normalize_mcap_cr(raw_mcap, shares=None, cmp=None, currency=None, usd_inr=85.0):
-    """
-    Normalize market cap into INR Crores (₹ Cr).
-    yfinance returns `marketCap` in the ticker's native currency (usually INR for .NS/.BO).
-    1 Crore = 10,000,000 (1e7).
-    """
-    fx = 1.0
-    if currency and str(currency).upper() == "USD":
-        fx = usd_inr
+def _to_inr_crores_from_raw(raw_val, fx: float) -> float | None:
+    v = safe_float(raw_val)
+    if v is None or v <= 0:
+        return None
+    inr = v * fx
+    # Raw INR market cap for Indian listed stocks is typically >= 1e8 (10 Cr) up to ~5e15
+    if inr >= 1e7:
+        return inr / 1e7
+    # Already in INR Crores (e.g. 50 Cr to 50,00,000 Cr)
+    if 1.0 <= inr <= 5_000_000.0:
+        return inr
+    return inr / 1e7
 
-    m = safe_float(raw_mcap)
-    sh = safe_float(shares)
+
+def normalize_mcap_cr(
+    raw_mcap,
+    shares=None,
+    cmp=None,
+    currency=None,
+    usd_inr: float = 85.0,
+    prev_mcap_cr=None,
+):
+    """
+    Normalize market cap strictly into INR Crores (₹ Cr).
+    Cross-checks raw marketCap against shares * CMP when both are available
+    so stale/mis-scaled fields cannot corrupt ranking.
+    """
+    fx = usd_inr if (currency and str(currency).upper() == "USD") else 1.0
     px = safe_float(cmp)
+    sh = safe_float(shares)
 
-    if m is not None and m > 0:
-        m_inr = m * fx
-        # Guard against feeds that already store INR Crores vs raw INR
-        if m_inr > 1e9:
-            return round(m_inr / 1e7, 2)
-        if 1.0 <= m_inr <= 5_000_000.0 and (sh is None or m_inr < sh * 0.01):
-            return round(m_inr, 2)
-        return round(m_inr / 1e7, 2)
-
+    derived_cr = None
     if sh is not None and px is not None and sh > 0 and px > 0:
-        derived_inr = sh * px * fx
-        return round(derived_inr / 1e7, 2)
+        derived_cr = (sh * px * fx) / 1e7
 
-    return None
+    mcap_cr = _to_inr_crores_from_raw(raw_mcap, fx)
+
+    # If both mcap_cr and derived_cr exist and diverge by >10x, trust derived_cr
+    if mcap_cr is not None and derived_cr is not None and derived_cr > 0:
+        ratio = mcap_cr / derived_cr
+        if ratio > 10.0 or ratio < 0.1:
+            mcap_cr = derived_cr
+    elif mcap_cr is None and derived_cr is not None:
+        mcap_cr = derived_cr
+
+    if mcap_cr is None and prev_mcap_cr is not None:
+        prev_cr = _to_inr_crores_from_raw(prev_mcap_cr, 1.0)
+        if prev_cr is not None:
+            mcap_cr = prev_cr
+
+    return round(mcap_cr, 2) if mcap_cr is not None and mcap_cr > 0 else None
 
 
 def load_universe() -> list[dict]:
@@ -163,8 +185,7 @@ def extract_ticker_df(batch_df, ticker: str, is_multi: bool) -> pd.DataFrame:
         df = batch_df.copy()
     if df is None or df.empty:
         return pd.DataFrame()
-    df = df.dropna(how="all")
-    return df
+    return df.dropna(how="all")
 
 
 def compute_cagr(series: pd.Series, years: float) -> float | None:
@@ -211,10 +232,9 @@ def compute_fy_returns(series: pd.Series) -> dict[str, float]:
     s = series.dropna()
     if s.empty:
         return {}
-    # Indian FY runs Apr 1 .. Mar 31
     fy_series = s.copy()
     fy_series.index = pd.to_datetime(fy_series.index)
-    groups: dict[str, pd.Series] = {}
+    groups: dict[str, list] = {}
     for dt, val in fy_series.items():
         fy_start_year = dt.year if dt.month >= 4 else dt.year - 1
         label = f"FY{str(fy_start_year + 1)[-2:]}"
@@ -230,6 +250,22 @@ def compute_fy_returns(series: pd.Series) -> dict[str, float]:
             fy_returns[label] = round(((end_close / prev_close) - 1.0) * 100.0, 2)
         prev_close = end_close
     return fy_returns
+
+
+def fetch_fast_meta(sym: str) -> dict:
+    entry = {}
+    try:
+        tkr = yf.Ticker(f"{sym}.NS")
+        fi = getattr(tkr, "fast_info", None)
+        if fi:
+            get_fi = (lambda k: fi.get(k)) if isinstance(fi, dict) else (lambda k: getattr(fi, k, None))
+            entry["market_cap"] = safe_float(get_fi("market_cap"))
+            entry["shares"] = safe_float(get_fi("shares"))
+            entry["currency"] = get_fi("currency") or "INR"
+            entry["last_price"] = safe_float(get_fi("last_price"))
+    except Exception:
+        pass
+    return entry
 
 
 def main():
@@ -289,32 +325,12 @@ def main():
             print(f"Warning: 5d/5m batch failed ({batch[0]}): {exc}", file=sys.stderr)
 
     info_cache: dict[str, dict] = {}
-    for u in universe[:FETCH_INFO_LIMIT]:
-        sym = u["symbol"].strip().upper()
-        tkr = yf.Ticker(f"{sym}.NS")
-        entry = {}
-        try:
-            fi = getattr(tkr, "fast_info", None)
-            if fi:
-                entry["market_cap"] = safe_float(fi.get("market_cap") if isinstance(fi, dict) else getattr(fi, "market_cap", None))
-                entry["shares"] = safe_float(fi.get("shares") if isinstance(fi, dict) else getattr(fi, "shares", None))
-                entry["currency"] = fi.get("currency") if isinstance(fi, dict) else getattr(fi, "currency", None)
-                entry["last_price"] = safe_float(fi.get("last_price") if isinstance(fi, dict) else getattr(fi, "last_price", None))
-        except Exception:
-            pass
-        try:
-            info = tkr.info or {}
-            entry["market_cap"] = safe_float(info.get("marketCap")) or entry.get("market_cap")
-            entry["shares"] = safe_float(info.get("sharesOutstanding")) or entry.get("shares")
-            entry["currency"] = info.get("currency") or entry.get("currency") or "INR"
-            entry["pe"] = safe_float(info.get("trailingPE"))
-            entry["roe"] = round(float(info["returnOnEquity"]) * 100.0, 2) if safe_float(info.get("returnOnEquity")) is not None else None
-            entry["sector"] = info.get("sector") or u.get("sector")
-        except Exception:
-            pass
-        info_cache[sym] = entry
+    for sym in symbols[:FETCH_INFO_LIMIT]:
+        info_cache[sym] = fetch_fast_meta(sym)
 
     stocks_out = []
+    missing_mcap = []
+
     for u in universe:
         sym = u["symbol"].strip().upper()
         prev = existing.get(sym, {})
@@ -333,8 +349,11 @@ def main():
             if getattr(df_d.index, "tz", None) is not None:
                 df_d.index = df_d.index.tz_convert(IST).tz_localize(None)
             close_series = df_d["Close"].astype(float).dropna()
-            vol_series = df_d["Volume"].astype(float).reindex(close_series.index).fillna(0.0) if "Volume" in df_d.columns else pd.Series(0.0, index=close_series.index)
-
+            vol_series = (
+                df_d["Volume"].astype(float).reindex(close_series.index).fillna(0.0)
+                if "Volume" in df_d.columns
+                else pd.Series(0.0, index=close_series.index)
+            )
             for dt, px in close_series.items():
                 v = int(max(0.0, float(vol_series.get(dt, 0.0))))
                 history.append([dt.strftime("%Y-%m-%d"), round(float(px), 2), v])
@@ -360,7 +379,6 @@ def main():
                 cmp_val = daily_last
             if not price_as_of:
                 price_as_of = close_series.index[-1].strftime("%Y-%m-%d")
-            # Keep last history point aligned with latest CMP
             if history:
                 history[-1][1] = cmp_val
 
@@ -383,15 +401,17 @@ def main():
         avg_vol_20 = float(vol_series.tail(20).mean()) if len(vol_series) >= 20 else 0.0
         vol_ratio_20d = round(latest_vol / avg_vol_20, 2) if avg_vol_20 > 0 else None
 
+        prev_mcap_raw = prev.get("mcapCr") or prev.get("marketCapCr") or prev.get("mcap") or prev.get("marketCap")
         mcap_cr = normalize_mcap_cr(
             raw_mcap=meta.get("market_cap"),
             shares=meta.get("shares"),
             cmp=cmp_val,
             currency=meta.get("currency"),
             usd_inr=usd_inr,
+            prev_mcap_cr=prev_mcap_raw,
         )
         if mcap_cr is None:
-            mcap_cr = normalize_mcap_cr(prev.get("mcapCr"), cmp=cmp_val, usd_inr=usd_inr)
+            missing_mcap.append(sym)
 
         ret1m = compute_period_return(close_series, 30)
         ret3m = compute_period_return(close_series, 91)
@@ -405,7 +425,7 @@ def main():
         stocks_out.append({
             "symbol": sym,
             "name": u.get("name") or prev.get("name") or sym,
-            "sector": meta.get("sector") or u.get("sector") or prev.get("sector") or "Other",
+            "sector": u.get("sector") or prev.get("sector") or "Other",
             "cap": u.get("cap") or prev.get("cap") or "Mid Cap",
             "rank": u.get("rank") or prev.get("rank"),
             "mcapCr": mcap_cr,
@@ -424,8 +444,8 @@ def main():
             "upside52wPct": upside52w_pct,
             "volume": latest_vol,
             "volRatio20d": vol_ratio_20d,
-            "pe": meta.get("pe") if meta.get("pe") is not None else prev.get("pe"),
-            "roe": meta.get("roe") if meta.get("roe") is not None else prev.get("roe"),
+            "pe": prev.get("pe"),
+            "roe": prev.get("roe"),
             "roce": prev.get("roce"),
             "ret1m": ret1m if ret1m is not None else prev.get("ret1m"),
             "ret3m": ret3m if ret3m is not None else prev.get("ret3m"),
@@ -438,8 +458,14 @@ def main():
             "history": history if history else prev.get("history", []),
         })
 
-    # Keep stocks strictly ordered by descending MCap
-    stocks_out.sort(key=lambda s: (s.get("mcapCr") is not None, s.get("mcapCr") or -1.0), reverse=True)
+    stocks_out.sort(
+        key=lambda s: (
+            s.get("mcapCr") is not None,
+            s.get("mcapCr") if s.get("mcapCr") is not None else -1.0,
+            -(s.get("rank") or 999999),
+        ),
+        reverse=True,
+    )
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -454,7 +480,11 @@ def main():
     with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 
+    top_preview = ", ".join(f"{s['symbol']}:{s['mcapCr']}" for s in stocks_out[:8])
     print(f"Wrote {len(stocks_out)} stocks to {OUTPUT_PATH} (marketOpen={market_open}, usdInr={usd_inr:.2f})")
+    print(f"Top MCap (₹ Cr): {top_preview}")
+    if missing_mcap:
+        print(f"Missing MCap ({len(missing_mcap)}): {', '.join(missing_mcap[:20])}")
 
 
 if __name__ == "__main__":
