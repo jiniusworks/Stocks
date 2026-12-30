@@ -202,6 +202,31 @@ def load_universe(existing: dict[str, dict]) -> list[dict]:
         except Exception as exc:
             print(f"Warning: failed reading {UNIVERSE_PATH}: {exc}", file=sys.stderr)
 
+    auto_enabled = AUTO_UNIVERSE or os.getenv("AUTO_UNIVERSE", "1").strip().lower() in {"1", "true", "yes"}
+    if auto_enabled:
+        auto_rows = fetch_auto_universe()
+        if auto_rows:
+            print(f"Universe source: NSE CSV auto-fetch ({len(auto_rows)} rows, cap={MAX_STOCKS})")
+            return auto_rows[:MAX_STOCKS]
+        print("::warning::NSE CSV auto-fetch returned 0 rows; check runner 403/timeout logs", file=sys.stderr)
+
+    if KEEP_EXISTING and len(existing) > len(DEFAULT_UNIVERSE):
+        rows = [
+            {
+                "symbol": sym,
+                "name": s.get("name") or sym,
+                "sector": s.get("sector") or "Other",
+                "cap": s.get("cap") or "Mid Cap",
+                "rank": s.get("rank") or i + 1,
+            }
+            for i, (sym, s) in enumerate(existing.items())
+        ]
+        print(f"Universe source: existing stocks.json ({len(rows)} rows, cap={MAX_STOCKS})")
+        return rows[:MAX_STOCKS]
+
+    print(f"::warning::Falling back to DEFAULT_UNIVERSE ({len(DEFAULT_UNIVERSE)} rows)", file=sys.stderr)
+    return DEFAULT_UNIVERSE[:MAX_STOCKS]
+
     if AUTO_UNIVERSE:
         auto_rows = fetch_auto_universe()
         if auto_rows:
