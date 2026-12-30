@@ -91,57 +91,45 @@ def get_usd_inr_rate() -> float:
     return 85.0
 
 
-def _to_inr_crores_from_raw(raw_val, fx: float) -> float | None:
+def raw_to_inr_crores(raw_val, fx: float) -> float | None:
     v = safe_float(raw_val)
     if v is None or v <= 0:
         return None
     inr = v * fx
-    # Raw INR market cap for Indian listed stocks is typically >= 1e8 (10 Cr) up to ~5e15
-    if inr >= 1e7:
+    # yfinance marketCap for NSE is raw INR (e.g. ~1e9 to ~3e13); convert to ₹ Cr (1e7)
+    if inr > 1e7:
         return inr / 1e7
-    # Already in INR Crores (e.g. 50 Cr to 50,00,000 Cr)
-    if 1.0 <= inr <= 5_000_000.0:
-        return inr
-    return inr / 1e7
+    return inr
 
 
-def normalize_mcap_cr(
-    raw_mcap,
-    shares=None,
-    cmp=None,
-    currency=None,
-    usd_inr: float = 85.0,
-    prev_mcap_cr=None,
-):
-    """
-    Normalize market cap strictly into INR Crores (₹ Cr).
-    Cross-checks raw marketCap against shares * CMP when both are available
-    so stale/mis-scaled fields cannot corrupt ranking.
-    """
-    fx = usd_inr if (currency and str(currency).upper() == "USD") else 1.0
-    px = safe_float(cmp)
-    sh = safe_float(shares)
+def resolve_mcap_cr(meta: dict, cmp_val, prev: dict, usd_inr: float) -> tuple[float | None, str]:
+    currency = meta.get("currency") or prev.get("currency") or "INR"
+    fx = usd_inr if str(currency).upper() == "USD" else 1.0
 
-    derived_cr = None
-    if sh is not None and px is not None and sh > 0 and px > 0:
-        derived_cr = (sh * px * fx) / 1e7
+    # 1. Primary: Ticker.info marketCap
+    info_mcap = raw_to_inr_crores(meta.get("info_market_cap"), fx)
+    if info_mcap is not None and info_mcap > 0:
+        return round(info_mcap, 2), "info"
 
-    mcap_cr = _to_inr_crores_from_raw(raw_mcap, fx)
+    # 2. Fallback: fast_info market_cap
+    fast_mcap = raw_to_inr_crores(meta.get("fast_market_cap"), fx)
+    if fast_mcap is not None and fast_mcap > 0:
+        return round(fast_mcap, 2), "fast"
 
-    # If both mcap_cr and derived_cr exist and diverge by >10x, trust derived_cr
-    if mcap_cr is not None and derived_cr is not None and derived_cr > 0:
-        ratio = mcap_cr / derived_cr
-        if ratio > 10.0 or ratio < 0.1:
-            mcap_cr = derived_cr
-    elif mcap_cr is None and derived_cr is not None:
-        mcap_cr = derived_cr
+    # 3. Fallback: shares * CMP
+    shares = safe_float(meta.get("shares"))
+    px = safe_float(cmp_val)
+    if shares is not None and px is not None and shares > 0 and px > 0:
+        return round((shares * px * fx) / 1e7, 2), "derived"
 
-    if mcap_cr is None and prev_mcap_cr is not None:
-        prev_cr = _to_inr_crores_from_raw(prev_mcap_cr, 1.0)
-        if prev_cr is not None:
-            mcap_cr = prev_cr
+    # 4. Last resort: previous stored mcapCr (already in ₹ Cr)
+    prev_mcap = safe_float(prev.get("mcapCr") or prev.get("marketCapCr") or prev.get("mcap") or prev.get("marketCap"))
+    if prev_mcap is not None and prev_mcap > 0:
+        if prev_mcap > 1e9:
+            return round(prev_mcap / 1e7, 2), "prev_scaled"
+        return round(prev_mcap, 2), "prev"
 
-    return round(mcap_cr, 2) if mcap_cr is not None and mcap_cr > 0 else None
+    return None, "missing"
 
 
 def load_universe() -> list[dict]:
@@ -252,16 +240,28 @@ def compute_fy_returns(series: pd.Series) -> dict[str, float]:
     return fy_returns
 
 
-def fetch_fast_meta(sym: str) -> dict:
+def fetch_ticker_meta(sym: str) -> dict:
     entry = {}
+    tkr = yf.Ticker(f"{sym}.NS")
     try:
-        tkr = yf.Ticker(f"{sym}.NS")
+        info = tkr.info or {}
+        entry["info_market_cap"] = safe_float(info.get("marketCap"))
+        entry["shares"] = safe_float(info.get("sharesOutstanding"))
+        entry["currency"] = info.get("currency") or "INR"
+        entry["pe"] = safe_float(info.get("trailingPE"))
+        roe = safe_float(info.get("returnOnEquity"))
+        entry["roe"] = round(roe * 100.0, 2) if roe is not None else None
+        entry["sector"] = info.get("sector")
+    except Exception:
+        pass
+
+    try:
         fi = getattr(tkr, "fast_info", None)
         if fi:
             get_fi = (lambda k: fi.get(k)) if isinstance(fi, dict) else (lambda k: getattr(fi, k, None))
-            entry["market_cap"] = safe_float(get_fi("market_cap"))
-            entry["shares"] = safe_float(get_fi("shares"))
-            entry["currency"] = get_fi("currency") or "INR"
+            entry["fast_market_cap"] = safe_float(get_fi("market_cap"))
+            entry["shares"] = entry.get("shares") or safe_float(get_fi("shares"))
+            entry["currency"] = entry.get("currency") or get_fi("currency") or "INR"
             entry["last_price"] = safe_float(get_fi("last_price"))
     except Exception:
         pass
@@ -326,10 +326,10 @@ def main():
 
     info_cache: dict[str, dict] = {}
     for sym in symbols[:FETCH_INFO_LIMIT]:
-        info_cache[sym] = fetch_fast_meta(sym)
+        info_cache[sym] = fetch_ticker_meta(sym)
 
     stocks_out = []
-    missing_mcap = []
+    source_counts: dict[str, int] = {}
 
     for u in universe:
         sym = u["symbol"].strip().upper()
@@ -401,17 +401,8 @@ def main():
         avg_vol_20 = float(vol_series.tail(20).mean()) if len(vol_series) >= 20 else 0.0
         vol_ratio_20d = round(latest_vol / avg_vol_20, 2) if avg_vol_20 > 0 else None
 
-        prev_mcap_raw = prev.get("mcapCr") or prev.get("marketCapCr") or prev.get("mcap") or prev.get("marketCap")
-        mcap_cr = normalize_mcap_cr(
-            raw_mcap=meta.get("market_cap"),
-            shares=meta.get("shares"),
-            cmp=cmp_val,
-            currency=meta.get("currency"),
-            usd_inr=usd_inr,
-            prev_mcap_cr=prev_mcap_raw,
-        )
-        if mcap_cr is None:
-            missing_mcap.append(sym)
+        mcap_cr, mcap_src = resolve_mcap_cr(meta, cmp_val, prev, usd_inr)
+        source_counts[mcap_src] = source_counts.get(mcap_src, 0) + 1
 
         ret1m = compute_period_return(close_series, 30)
         ret3m = compute_period_return(close_series, 91)
@@ -425,7 +416,7 @@ def main():
         stocks_out.append({
             "symbol": sym,
             "name": u.get("name") or prev.get("name") or sym,
-            "sector": u.get("sector") or prev.get("sector") or "Other",
+            "sector": meta.get("sector") or u.get("sector") or prev.get("sector") or "Other",
             "cap": u.get("cap") or prev.get("cap") or "Mid Cap",
             "rank": u.get("rank") or prev.get("rank"),
             "mcapCr": mcap_cr,
@@ -444,8 +435,8 @@ def main():
             "upside52wPct": upside52w_pct,
             "volume": latest_vol,
             "volRatio20d": vol_ratio_20d,
-            "pe": prev.get("pe"),
-            "roe": prev.get("roe"),
+            "pe": meta.get("pe") if meta.get("pe") is not None else prev.get("pe"),
+            "roe": meta.get("roe") if meta.get("roe") is not None else prev.get("roe"),
             "roce": prev.get("roce"),
             "ret1m": ret1m if ret1m is not None else prev.get("ret1m"),
             "ret3m": ret3m if ret3m is not None else prev.get("ret3m"),
@@ -482,9 +473,8 @@ def main():
 
     top_preview = ", ".join(f"{s['symbol']}:{s['mcapCr']}" for s in stocks_out[:8])
     print(f"Wrote {len(stocks_out)} stocks to {OUTPUT_PATH} (marketOpen={market_open}, usdInr={usd_inr:.2f})")
+    print(f"MCap sources: {source_counts}")
     print(f"Top MCap (₹ Cr): {top_preview}")
-    if missing_mcap:
-        print(f"Missing MCap ({len(missing_mcap)}): {', '.join(missing_mcap[:20])}")
 
 
 if __name__ == "__main__":
