@@ -51,7 +51,14 @@
       gap: 7px; background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; padding: 8px; margin-bottom: 8px;
     }
-    .filters label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); }
+    .filters label, .add-bar label {
+      display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted);
+    }
+    .add-bar {
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px; margin-bottom: 8px;
+    }
     .table-wrap {
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; overflow: auto; max-height: 68vh;
@@ -248,6 +255,33 @@
       <label>CAGR &gt; (%) <input id="pCagrMin" type="number" step="1" placeholder="e.g. 15" /></label>
       <label>% FYs &gt; 12% (&ge;) <input id="pFyMin" type="number" min="0" max="100" step="5" placeholder="e.g. 60" /></label>
     </div>
+
+    <div class="add-bar">
+      <label>
+        Strategy
+        <input id="addStrategy" type="text" value="Core" placeholder="Core" style="width:110px;" />
+      </label>
+      <label>
+        Stock Ticker
+        <input id="addTicker" list="tickerList" type="text" placeholder="e.g. HDFCBANK" style="width:140px;text-transform:uppercase;" />
+        <datalist id="tickerList"></datalist>
+      </label>
+      <label>
+        Quantity
+        <input id="addQty" type="number" min="0" step="any" placeholder="0" style="width:95px;" />
+      </label>
+      <label>
+        Cost
+        <input id="addCost" type="number" min="0" step="any" placeholder="0.00" style="width:105px;" />
+      </label>
+      <label>
+        Date (opt)
+        <input id="addDate" type="date" style="width:135px;" />
+      </label>
+      <button id="addLotBtn" class="active" type="button">+ Add Stock</button>
+      <span class="meta" id="addStatus"></span>
+    </div>
+
     <div class="table-wrap">
       <table style="min-width:1700px;">
         <thead><tr id="portHead"></tr></thead>
@@ -421,7 +455,7 @@ function normalizeMcapCategories(list) {
 let stocks = [];
 let stocksMap = new Map();
 let feedMetaInfo = { updatedAt: "—", usdInr: "—", marketOpen: false };
-let rawLots = []; // { id, strategy, symbol, qty, cost, date }
+let rawLots = [];
 let portRows = [];
 let scrSort = { key: "mcapCr", dir: -1 };
 let trkSort = { key: "dayChgPct", dir: -1 };
@@ -831,6 +865,44 @@ function renderPortfolio() {
   }).join("");
 }
 
+function addPortfolioLot() {
+  const statusEl = document.getElementById("addStatus");
+  const sym = normSym(document.getElementById("addTicker").value);
+  const strategy = document.getElementById("addStrategy").value.trim() || "Core";
+  const qty = Number(document.getElementById("addQty").value);
+  const cost = Number(document.getElementById("addCost").value);
+  const date = toIsoDate(document.getElementById("addDate").value);
+
+  if (!sym) {
+    statusEl.textContent = "Enter a stock ticker.";
+    statusEl.className = "meta neg";
+    return;
+  }
+  if (!(qty > 0) || !(cost > 0)) {
+    statusEl.textContent = "Quantity and Cost must be greater than 0.";
+    statusEl.className = "meta neg";
+    return;
+  }
+
+  rawLots.push({
+    id: `lot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    strategy, symbol: sym, qty, cost, date
+  });
+  computePortfolio();
+
+  document.getElementById("addTicker").value = "";
+  document.getElementById("addQty").value = "";
+  document.getElementById("addCost").value = "";
+  document.getElementById("addDate").value = "";
+  document.getElementById("addTicker").focus();
+
+  const known = stocksMap.has(sym);
+  statusEl.textContent = known
+    ? `Added ${sym} (${qty} @ ₹${fmtNum(cost, 2)}).`
+    : `Added ${sym} (not in stocks.json; using cost fallback for CMP).`;
+  statusEl.className = known ? "meta pos" : "meta";
+}
+
 function commitLotEdit(inputEl) {
   const tr = inputEl.closest("tr[data-lot-id]");
   if (!tr) return;
@@ -848,10 +920,18 @@ document.getElementById("portBody").addEventListener("change", (e) => {
   if (e.target.matches("[data-field]")) commitLotEdit(e.target);
 });
 document.getElementById("portBody").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.matches("[data-field]")) {
-    e.target.blur();
-  }
+  if (e.key === "Enter" && e.target.matches("[data-field]")) e.target.blur();
 });
+
+document.getElementById("addLotBtn").addEventListener("click", addPortfolioLot);
+for (const id of ["addStrategy", "addTicker", "addQty", "addCost", "addDate"]) {
+  document.getElementById(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addPortfolioLot();
+    }
+  });
+}
 
 document.addEventListener("click", (e) => {
   const del = e.target.closest("[data-del-lot]");
@@ -1000,6 +1080,9 @@ for (const id of ["pSector", "pCap", "pStrategy", "pDay", "pPl", "pCagrBasis", "
   } catch (err) {
     document.getElementById("feedMeta").textContent = `Feed error: ${err.message}`;
   }
+  document.getElementById("tickerList").innerHTML = stocks
+    .map((s) => `<option value="${normSym(s.symbol)}"></option>`)
+    .join("");
   populateSelect("sSector", stocks.map((s) => s.sector));
   populateSelect("sCap", stocks.map((s) => s.cap));
   renderScreener();
