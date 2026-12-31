@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>NiftyPulse — Screener &amp; Portfolio</title>
+  <title>NiftyPulse — Screener, Tracker &amp; Portfolio</title>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     :root {
@@ -20,7 +20,7 @@
       margin: 0; background: var(--bg); color: var(--text);
       font: var(--fs)/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
     }
-    .wrap { max-width: 1480px; margin: 0 auto; padding: 10px; }
+    .wrap { max-width: 1520px; margin: 0 auto; padding: 10px; }
     .topbar {
       display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
       justify-content: space-between; background: var(--panel);
@@ -47,7 +47,7 @@
     .kpi .lbl { color: var(--muted); font-size: 10px; text-transform: uppercase; }
     .kpi .val { font-size: 15px; font-weight: 700; margin-top: 2px; }
     .filters {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
       gap: 7px; background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; padding: 8px; margin-bottom: 8px;
     }
@@ -56,7 +56,7 @@
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; overflow: auto; max-height: 68vh;
     }
-    table { width: 100%; border-collapse: collapse; min-width: 1100px; }
+    table { width: 100%; border-collapse: collapse; min-width: 1120px; }
     th, td {
       padding: 6px 8px; border-bottom: 1px solid var(--border);
       text-align: left; white-space: nowrap;
@@ -79,8 +79,8 @@
     .neg { color: var(--neg); font-weight: 600; }
     .muted { color: var(--muted); }
     .hidden { display: none !important; }
+    .empty-note { padding: 18px; color: var(--muted); font-size: 13px; }
 
-    /* Full Stock Detail Modal */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
       display: flex; align-items: center; justify-content: center;
@@ -118,6 +118,7 @@
     </div>
     <div class="nav">
       <button id="tabScreener" class="active" type="button">Screener</button>
+      <button id="tabTracker" type="button">Tracker <span id="trackerCount" class="pill">0</span></button>
       <button id="tabPortfolio" type="button">Portfolio</button>
     </div>
     <div class="controls">
@@ -125,6 +126,8 @@
         Import .xls/.xlsx/.csv
         <input type="file" id="fileInput" accept=".xls,.xlsx,.csv" hidden />
       </label>
+      <button id="tplXlsxBtn" type="button" title="Download Excel template">Template .xlsx</button>
+      <button id="tplCsvBtn" type="button" title="Download CSV template">Template .csv</button>
       <button id="sampleBtn" type="button">Sample</button>
       <button id="themeBtn" type="button">Theme</button>
       <button id="fontDownBtn" type="button" title="Decrease font">A-</button>
@@ -164,6 +167,36 @@
     </div>
   </section>
 
+  <!-- TRACKER VIEW -->
+  <section id="viewTracker" class="hidden">
+    <div class="kpis" id="trkKpis"></div>
+    <div class="filters">
+      <label>Sector <select id="tSector"><option value="">All</option></select></label>
+      <label>MCap <select id="tCap"><option value="">All</option></select></label>
+      <label>Day Move
+        <select id="tDay">
+          <option value="">All</option>
+          <option value="gainers">Gainers</option>
+          <option value="losers">Losers</option>
+        </select>
+      </label>
+      <label>DMA Filter
+        <select id="tDma">
+          <option value="">All</option>
+          <option value="20">Above 20 DMA</option>
+          <option value="50">Above 50 DMA</option>
+          <option value="200">Above 200 DMA</option>
+        </select>
+      </label>
+    </div>
+    <div class="table-wrap">
+      <table style="min-width:1320px;">
+        <thead><tr id="trkHead"></tr></thead>
+        <tbody id="trkBody"></tbody>
+      </table>
+    </div>
+  </section>
+
   <!-- PORTFOLIO VIEW -->
   <section id="viewPortfolio" class="hidden">
     <div class="kpis" id="portKpis"></div>
@@ -199,7 +232,7 @@
       <label>% FYs &gt; 12% (&ge;) <input id="pFyMin" type="number" min="0" max="100" step="5" placeholder="e.g. 60" /></label>
     </div>
     <div class="table-wrap">
-      <table style="min-width:1580px;">
+      <table style="min-width:1620px;">
         <thead><tr id="portHead"></tr></thead>
         <tbody id="portBody"></tbody>
       </table>
@@ -235,11 +268,18 @@ const fmtPct = (v) => (v == null || Number.isNaN(v)) ? "—" : `${v >= 0 ? "+" :
 const signCls = (v) => (v == null || v === 0) ? "" : (v > 0 ? "pos" : "neg");
 const normSym = (s) => String(s || "").trim().toUpperCase().replace(/\.NS$|\.BO$/i, "");
 
+const SAMPLE_ROWS = [
+  { Strategy: "Core", "Stock Ticker": "RELIANCE", Quantity: 50, Cost: 1180, Date: "2024-04-01" },
+  { Strategy: "Momentum", "Stock Ticker": "DIXON", Quantity: 25, Cost: 9200, Date: "" },
+  { Strategy: "Satellite", "Stock Ticker": "MTARTECH", Quantity: 100, Cost: 1650, Date: "2025-01-15" }
+];
+
 const TRACK_KEY = "niftypulse_tracked_v1";
 let tracked = new Set(JSON.parse(localStorage.getItem(TRACK_KEY) || "[]"));
 
 function saveTracked() {
   localStorage.setItem(TRACK_KEY, JSON.stringify([...tracked]));
+  document.getElementById("trackerCount").textContent = String(tracked.size);
 }
 
 function toggleTrack(sym) {
@@ -249,6 +289,7 @@ function toggleTrack(sym) {
   else tracked.add(s);
   saveTracked();
   renderScreener();
+  renderTracker();
   renderPortfolio();
   if (activeDetailSym === s) syncModalTrackBtn();
 }
@@ -259,6 +300,43 @@ function prevWorkingDayIso(base = new Date()) {
     d.setUTCDate(d.getUTCDate() - 1);
   } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
   return d.toISOString().slice(0, 10);
+}
+
+function resolveLatestPrice(s) {
+  const hist = Array.isArray(s.history) ? s.history : [];
+  const lastHistPx = hist.length ? Number(hist[hist.length - 1][1]) : null;
+  const candidates = [
+    s.cmp,
+    s.ltp,
+    s.lastPrice,
+    s.latestClose,
+    lastHistPx,
+    s.prevClose
+  ];
+  for (const c of candidates) {
+    const n = Number(c);
+    if (!Number.isNaN(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function resolvePrevClose(s, targetIso) {
+  const hist = Array.isArray(s.history) ? s.history : [];
+  if (targetIso && hist.length) {
+    let best = null;
+    for (const row of hist) {
+      if (String(row[0] || "") <= targetIso) best = row;
+    }
+    if (best) return { px: Number(best[1]), label: fmtShortDate(best[0]) };
+  }
+  if (hist.length >= 2) {
+    const p = hist[hist.length - 2];
+    return { px: Number(p[1]), label: fmtShortDate(p[0]) };
+  }
+  if (hist.length === 1) {
+    return { px: Number(hist[0][1]), label: fmtShortDate(hist[0][0]) };
+  }
+  return { px: s.prevClose != null ? Number(s.prevClose) : null, label: "—" };
 }
 
 function calcFyPct(fyReturns) {
@@ -292,19 +370,6 @@ function fmtShortDate(isoOrDt) {
   return `${String(dt.getUTCDate()).padStart(2,"0")}${m[dt.getUTCMonth()]}${String(dt.getUTCFullYear()).slice(-2)}`;
 }
 
-function findRefClose(history, targetIso) {
-  if (!Array.isArray(history) || history.length < 1) return { px: null, label: "—" };
-  if (targetIso) {
-    let best = null;
-    for (const row of history) {
-      if (String(row[0] || "") <= targetIso) best = row;
-    }
-    if (best) return { px: Number(best[1]), label: fmtShortDate(best[0]) };
-  }
-  const fallback = history.length >= 2 ? history[history.length - 2] : history[history.length - 1];
-  return { px: Number(fallback[1]), label: fmtShortDate(fallback[0]) };
-}
-
 function normalizeMcapCategories(list) {
   const withCap = list
     .filter((s) => s.mcapCr != null && Number(s.mcapCr) > 0)
@@ -317,20 +382,33 @@ function normalizeMcapCategories(list) {
   });
   return list.map((s) => {
     const fix = rankMap.get(normSym(s.symbol));
-    return fix ? { ...s, mcapRank: fix.rank, cap: fix.cap } : { ...s, mcapRank: null, cap: s.cap || "—" };
+    const latestCmp = resolveLatestPrice(s);
+    const prev = resolvePrevClose(s, null);
+    const dayChgPct = (latestCmp != null && prev.px != null && prev.px > 0)
+      ? ((latestCmp - prev.px) / prev.px) * 100
+      : null;
+    return {
+      ...s,
+      cmp: latestCmp,
+      prevClose: prev.px,
+      dayChgPct,
+      mcapRank: fix ? fix.rank : null,
+      cap: fix ? fix.cap : (s.cap || "—")
+    };
   });
 }
 
 let stocks = [];
 let stocksMap = new Map();
+let feedMetaInfo = { updatedAt: "—", usdInr: "—", marketOpen: false };
 let rawLots = [];
 let portRows = [];
 let scrSort = { key: "mcapCr", dir: -1 };
+let trkSort = { key: "dayChgPct", dir: -1 };
 let portSort = { key: "value", dir: -1 };
 let fontPx = 13;
 let activeDetailSym = null;
 
-// Name column removed
 const SCR_COLS = [
   { key: "track", label: "★" },
   { key: "symbol", label: "Ticker" },
@@ -338,6 +416,28 @@ const SCR_COLS = [
   { key: "cap", label: "MCap Cat" },
   { key: "mcapCr", label: "MCap ₹Cr" },
   { key: "cmp", label: "CMP" },
+  { key: "dayChgPct", label: "Chg %" },
+  { key: "dma200", label: "200 DMA" },
+  { key: "high52w", label: "52W H" },
+  { key: "upside52wPct", label: "% Ups" },
+  { key: "cagr3y", label: "3Y CAGR" },
+  { key: "cagr5y", label: "5Y CAGR" },
+  { key: "fyPct", label: "% FY>12%" },
+  { key: "pe", label: "PE" },
+  { key: "roe", label: "ROE" }
+];
+
+const TRK_COLS = [
+  { key: "track", label: "★" },
+  { key: "symbol", label: "Ticker" },
+  { key: "sector", label: "Sector" },
+  { key: "cap", label: "MCap Cat" },
+  { key: "cmp", label: "CMP" },
+  { key: "prevClose", label: "Prev Px" },
+  { key: "dayChgPct", label: "Chg %" },
+  { key: "priceAsOf", label: "As Of" },
+  { key: "dma20", label: "20 DMA" },
+  { key: "dma50", label: "50 DMA" },
   { key: "dma200", label: "200 DMA" },
   { key: "high52w", label: "52W H" },
   { key: "upside52wPct", label: "% Ups" },
@@ -409,12 +509,13 @@ function openDetailModal(sym) {
   syncModalTrackBtn();
 
   document.getElementById("drTitle").textContent = `${s.symbol}${s.name ? " — " + s.name : ""}`;
-  document.getElementById("drSub").textContent = `${s.sector || "—"} · ${s.cap || "—"}${s.mcapRank ? " (#" + s.mcapRank + ")" : ""} · As of ${s.priceAsOf || "—"}`;
+  document.getElementById("drSub").textContent = `${s.sector || "—"} · ${s.cap || "—"}${s.mcapRank ? " (#" + s.mcapRank + ")" : ""} · CMP As Of ${s.priceAsOf || feedMetaInfo.updatedAt || "—"}`;
   document.getElementById("drChart").innerHTML = buildSparkSvg(s.history);
 
   const fyPct = calcFyPct(s.fyReturns);
   document.getElementById("drGrid").innerHTML = [
     ["CMP", `₹${fmtNum(s.cmp, 2)}`],
+    ["Prev Px / Chg", `${fmtNum(s.prevClose, 2)} (${fmtPct(s.dayChgPct)})`],
     ["MCap (₹ Cr)", fmtNum(s.mcapCr)],
     ["20 / 50 DMA", `${fmtNum(s.dma20)} / ${fmtNum(s.dma50)}`],
     ["100 / 200 DMA", `${fmtNum(s.dma100)} / ${fmtNum(s.dma200)}`],
@@ -499,6 +600,91 @@ function renderScreener() {
         <td>${s.cap || "—"}</td>
         <td>${fmtNum(s.mcapCr)}</td>
         <td>${fmtNum(s.cmp, 2)}</td>
+        <td class="${signCls(s.dayChgPct)}">${fmtPct(s.dayChgPct)}</td>
+        <td>${fmtNum(s.dma200)}</td>
+        <td>${fmtNum(s.high52w)}</td>
+        <td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
+        <td class="${signCls(s.cagr3y)}">${fmtPct(s.cagr3y)}</td>
+        <td class="${signCls(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
+        <td>${s.fyPct == null ? "—" : `${s.fyPct.toFixed(0)}%`}</td>
+        <td>${s.pe == null ? "—" : s.pe.toFixed(1)}</td>
+        <td>${s.roe == null ? "—" : s.roe.toFixed(1)}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function renderTracker() {
+  const trackedStocks = stocks
+    .filter((s) => tracked.has(normSym(s.symbol)))
+    .map((s) => ({ ...s, fyPct: calcFyPct(s.fyReturns), track: 1 }));
+
+  populateSelect("tSector", trackedStocks.map((s) => s.sector));
+  populateSelect("tCap", trackedStocks.map((s) => s.cap));
+
+  const sec = document.getElementById("tSector").value;
+  const cap = document.getElementById("tCap").value;
+  const day = document.getElementById("tDay").value;
+  const dma = document.getElementById("tDma").value;
+
+  const list = trackedStocks
+    .filter((s) => {
+      if (sec && s.sector !== sec) return false;
+      if (cap && s.cap !== cap) return false;
+      if (day === "gainers" && !((s.dayChgPct ?? 0) > 0)) return false;
+      if (day === "losers" && !((s.dayChgPct ?? 0) < 0)) return false;
+      if (dma === "20" && !s.aboveDma20) return false;
+      if (dma === "50" && !s.aboveDma50) return false;
+      if (dma === "200" && !s.aboveDma200) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const av = a[trkSort.key], bv = b[trkSort.key];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * trkSort.dir;
+    });
+
+  const gainers = list.filter((s) => (s.dayChgPct ?? 0) > 0).length;
+  const losers = list.filter((s) => (s.dayChgPct ?? 0) < 0).length;
+  const above200 = list.filter((s) => s.aboveDma200).length;
+
+  document.getElementById("trkKpis").innerHTML = `
+    <div class="kpi"><div class="lbl">Tracked Stocks</div><div class="val">${list.length}</div></div>
+    <div class="kpi"><div class="lbl">Gainers</div><div class="val pos">${gainers}</div></div>
+    <div class="kpi"><div class="lbl">Losers</div><div class="val neg">${losers}</div></div>
+    <div class="kpi"><div class="lbl">Above 200 DMA</div><div class="val">${above200}</div></div>
+  `;
+
+  document.getElementById("trkHead").innerHTML = TRK_COLS.map((c) =>
+    `<th data-k="${c.key}">${c.label}${trkSort.key === c.key ? (trkSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`
+  ).join("");
+  document.querySelectorAll("#trkHead th").forEach((th) => th.onclick = () => {
+    const k = th.dataset.k;
+    trkSort = trkSort.key === k ? { key: k, dir: -trkSort.dir } : { key: k, dir: -1 };
+    renderTracker();
+  });
+
+  if (!list.length) {
+    document.getElementById("trkBody").innerHTML = `<tr><td colspan="${TRK_COLS.length}" class="empty-note">No tracked stocks yet. Click ☆ on any row in Screener or Portfolio to add it here.</td></tr>`;
+    return;
+  }
+
+  document.getElementById("trkBody").innerHTML = list.map((s) => {
+    const sym = normSym(s.symbol);
+    return `
+      <tr>
+        <td><button type="button" class="track-btn on" data-track="${sym}" title="Untrack">★</button></td>
+        <td><span class="ticker-link" data-open="${sym}">${sym}</span></td>
+        <td>${s.sector || "—"}</td>
+        <td>${s.cap || "—"}</td>
+        <td>${fmtNum(s.cmp, 2)}</td>
+        <td>${fmtNum(s.prevClose, 2)}</td>
+        <td class="${signCls(s.dayChgPct)}">${fmtPct(s.dayChgPct)}</td>
+        <td class="muted">${s.priceAsOf || feedMetaInfo.updatedAt || "—"}</td>
+        <td>${fmtNum(s.dma20)}</td>
+        <td>${fmtNum(s.dma50)}</td>
         <td>${fmtNum(s.dma200)}</td>
         <td>${fmtNum(s.high52w)}</td>
         <td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
@@ -521,8 +707,8 @@ function computePortfolio() {
     const m = stocksMap.get(sym) || {};
     const qty = Number(lot.qty) || 0;
     const cost = Number(lot.cost) || 0;
-    const cmp = m.cmp != null ? Number(m.cmp) : cost;
-    const ref = findRefClose(m.history, refIso);
+    const cmp = resolveLatestPrice(m) ?? cost;
+    const ref = resolvePrevClose(m, refIso);
     const prevClose = ref.px != null ? ref.px : cmp;
     const value = qty * cmp;
     const costVal = qty * cost;
@@ -635,7 +821,6 @@ function renderPortfolio() {
   }).join("");
 }
 
-// Event delegation for ticker detail & track buttons across both tables
 document.addEventListener("click", (e) => {
   const trk = e.target.closest("[data-track]");
   if (trk) {
@@ -664,16 +849,41 @@ function importSheetRows(rows) {
   computePortfolio();
 }
 
+function downloadTemplateXlsx() {
+  if (!window.XLSX) return;
+  const ws = XLSX.utils.json_to_sheet(SAMPLE_ROWS);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Holdings");
+  XLSX.writeFile(wb, "portfolio_import_template.xlsx");
+}
+
+function downloadTemplateCsv() {
+  const header = "Strategy,Stock Ticker,Quantity,Cost,Date";
+  const lines = SAMPLE_ROWS.map((r) =>
+    [r.Strategy, r["Stock Ticker"], r.Quantity, r.Cost, r.Date].join(",")
+  );
+  const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "portfolio_import_template.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function setTab(which) {
-  const isScr = which === "screener";
-  document.getElementById("viewScreener").classList.toggle("hidden", !isScr);
-  document.getElementById("viewPortfolio").classList.toggle("hidden", isScr);
-  document.getElementById("tabScreener").classList.toggle("active", isScr);
-  document.getElementById("tabPortfolio").classList.toggle("active", !isScr);
+  document.getElementById("viewScreener").classList.toggle("hidden", which !== "screener");
+  document.getElementById("viewTracker").classList.toggle("hidden", which !== "tracker");
+  document.getElementById("viewPortfolio").classList.toggle("hidden", which !== "portfolio");
+  document.getElementById("tabScreener").classList.toggle("active", which === "screener");
+  document.getElementById("tabTracker").classList.toggle("active", which === "tracker");
+  document.getElementById("tabPortfolio").classList.toggle("active", which === "portfolio");
 }
 
 document.getElementById("tabScreener").onclick = () => setTab("screener");
+document.getElementById("tabTracker").onclick = () => setTab("tracker");
 document.getElementById("tabPortfolio").onclick = () => setTab("portfolio");
+
 document.getElementById("drClose").onclick = () => document.getElementById("detailBackdrop").classList.add("hidden");
 document.getElementById("detailBackdrop").onclick = (e) => {
   if (e.target.id === "detailBackdrop") document.getElementById("detailBackdrop").classList.add("hidden");
@@ -692,6 +902,9 @@ document.getElementById("fontUpBtn").onclick = () => {
   document.documentElement.style.setProperty("--fs", `${fontPx}px`);
 };
 
+document.getElementById("tplXlsxBtn").onclick = downloadTemplateXlsx;
+document.getElementById("tplCsvBtn").onclick = downloadTemplateCsv;
+
 document.getElementById("pRefDate").value = prevWorkingDayIso();
 document.getElementById("pRefDate").addEventListener("change", computePortfolio);
 
@@ -702,17 +915,19 @@ document.getElementById("fileInput").onchange = async (e) => {
   importSheetRows(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" }));
   setTab("portfolio");
 };
+
 document.getElementById("sampleBtn").onclick = () => {
-  importSheetRows([
-    { Strategy: "Core", "Stock Ticker": "RELIANCE", Quantity: 50, Cost: 1180, Date: "2024-04-01" },
-    { Strategy: "Momentum", "Stock Ticker": "DIXON", Quantity: 25, Cost: 9200, Date: "" },
-    { Strategy: "Satellite", "Stock Ticker": "MTARTECH", Quantity: 100, Cost: 1650, Date: "2025-01-15" }
-  ]);
+  importSheetRows(SAMPLE_ROWS);
+  setTab("portfolio");
 };
 
 for (const id of ["sQuery", "sSector", "sCap", "sTrack", "sDma", "sCagr3", "sFy"]) {
   document.getElementById(id).addEventListener("input", renderScreener);
   document.getElementById(id).addEventListener("change", renderScreener);
+}
+for (const id of ["tSector", "tCap", "tDay", "tDma"]) {
+  document.getElementById(id).addEventListener("input", renderTracker);
+  document.getElementById(id).addEventListener("change", renderTracker);
 }
 for (const id of ["pSector", "pCap", "pStrategy", "pDay", "pPl", "pCagrBasis", "pCagrMin", "pFyMin"]) {
   document.getElementById(id).addEventListener("input", renderPortfolio);
@@ -720,20 +935,27 @@ for (const id of ["pSector", "pCap", "pStrategy", "pDay", "pPl", "pCagrBasis", "
 }
 
 (async function init() {
+  saveTracked();
   try {
     const res = await fetch("data/stocks.json", { cache: "no-store" });
     const data = await res.json();
+    feedMetaInfo = {
+      updatedAt: data.updatedAt || data.generatedAt || "—",
+      usdInr: data.usdInr ?? "—",
+      marketOpen: Boolean(data.marketOpen)
+    };
     stocks = normalizeMcapCategories(Array.isArray(data.stocks) ? data.stocks : []);
     stocksMap = new Map(stocks.map((s) => [normSym(s.symbol), s]));
     document.getElementById("feedMeta").textContent =
-      `${stocks.length} stocks · Updated ${data.updatedAt || "—"} · USD/INR ${data.usdInr ?? "—"}`;
+      `${stocks.length} stocks · Feed: ${feedMetaInfo.updatedAt} · ${feedMetaInfo.marketOpen ? "Open" : "Closed"} · USD/INR ${feedMetaInfo.usdInr}`;
   } catch (err) {
-    document.getElementById("feedMeta").textContent = `Feed error: ${err.message}`;
+    document.getElementById("feedMeta").textContent = `Feed error: ${err.message} (using lot costs if offline)`;
   }
   populateSelect("sSector", stocks.map((s) => s.sector));
   populateSelect("sCap", stocks.map((s) => s.cap));
   renderScreener();
-  document.getElementById("sampleBtn").click();
+  renderTracker();
+  importSheetRows(SAMPLE_ROWS);
 })();
 </script>
 </body>
