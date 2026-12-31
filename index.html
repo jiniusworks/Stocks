@@ -9,7 +9,7 @@
     :root {
       --bg: #0b0f17; --panel: #121826; --panel2: #182235; --text: #e6edf7;
       --muted: #93a4bd; --border: #26334d; --accent: #38bdf8;
-      --pos: #22c55e; --neg: #ef4444; --fs: 13px;
+      --pos: #22c55e; --neg: #ef4444; --star: #f59e0b; --fs: 13px;
     }
     [data-theme="light"] {
       --bg: #f4f7fb; --panel: #ffffff; --panel2: #eef2f8; --text: #0f172a;
@@ -47,7 +47,7 @@
     .kpi .lbl { color: var(--muted); font-size: 10px; text-transform: uppercase; }
     .kpi .val { font-size: 15px; font-weight: 700; margin-top: 2px; }
     .filters {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
       gap: 7px; background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; padding: 8px; margin-bottom: 8px;
     }
@@ -56,20 +56,57 @@
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; overflow: auto; max-height: 68vh;
     }
-    table { width: 100%; border-collapse: collapse; min-width: 1200px; }
-    th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
-    th { position: sticky; top: 0; background: var(--panel2); z-index: 2; cursor: pointer; font-size: 11px; }
-    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+    table { width: 100%; border-collapse: collapse; min-width: 1100px; }
+    th, td {
+      padding: 6px 8px; border-bottom: 1px solid var(--border);
+      text-align: left; white-space: nowrap;
+    }
+    th {
+      position: sticky; top: 0; background: var(--panel2); z-index: 2;
+      cursor: pointer; user-select: none; font-size: 11px;
+    }
+    .ticker-link {
+      color: var(--accent); font-weight: 700; cursor: pointer;
+      text-decoration: underline; text-decoration-color: transparent;
+    }
+    .ticker-link:hover { text-decoration-color: var(--accent); }
+    .track-btn {
+      background: transparent; border: none; padding: 0 4px;
+      font-size: 15px; color: var(--muted); cursor: pointer;
+    }
+    .track-btn.on { color: var(--star); }
     .pos { color: var(--pos); font-weight: 600; }
     .neg { color: var(--neg); font-weight: 600; }
     .muted { color: var(--muted); }
-    .hidden { display: none; }
-    .drawer {
-      position: fixed; right: 12px; bottom: 12px; width: min(380px, calc(100vw - 24px));
-      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-      padding: 12px; z-index: 20; box-shadow: 0 12px 32px rgba(0,0,0,.45);
+    .hidden { display: none !important; }
+
+    /* Full Stock Detail Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 50; padding: 12px;
     }
-    .drawer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; font-size: 12px; }
+    .modal {
+      width: min(760px, 100%); max-height: 90vh; overflow: auto;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px;
+    }
+    .modal-head {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+      border-bottom: 1px solid var(--border); padding-bottom: 8px;
+    }
+    .detail-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px; margin-top: 10px;
+    }
+    .detail-card {
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px;
+    }
+    .detail-card .lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .detail-card .val { font-size: 14px; font-weight: 700; margin-top: 2px; }
+    .fy-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    svg.spark { width: 100%; height: 150px; margin-top: 10px; background: var(--panel2); border-radius: 8px; border: 1px solid var(--border); }
   </style>
 </head>
 <body>
@@ -90,7 +127,8 @@
       </label>
       <button id="sampleBtn" type="button">Sample</button>
       <button id="themeBtn" type="button">Theme</button>
-      <button id="fontBtn" type="button">A+</button>
+      <button id="fontDownBtn" type="button" title="Decrease font">A-</button>
+      <button id="fontUpBtn" type="button" title="Increase font">A+</button>
     </div>
   </div>
 
@@ -98,9 +136,15 @@
   <section id="viewScreener">
     <div class="kpis" id="scrKpis"></div>
     <div class="filters">
-      <label>Search <input id="sQuery" type="search" placeholder="Ticker / Name" /></label>
+      <label>Search <input id="sQuery" type="search" placeholder="Ticker" /></label>
       <label>Sector <select id="sSector"><option value="">All</option></select></label>
       <label>MCap <select id="sCap"><option value="">All</option></select></label>
+      <label>Track Filter
+        <select id="sTrack">
+          <option value="">All</option>
+          <option value="tracked">Tracked only</option>
+        </select>
+      </label>
       <label>DMA Filter
         <select id="sDma">
           <option value="">All</option>
@@ -124,6 +168,9 @@
   <section id="viewPortfolio" class="hidden">
     <div class="kpis" id="portKpis"></div>
     <div class="filters">
+      <label>Prev Px Ref Date
+        <input id="pRefDate" type="date" />
+      </label>
       <label>Sector <select id="pSector"><option value="">All</option></select></label>
       <label>MCap <select id="pCap"><option value="">All</option></select></label>
       <label>Strategy <select id="pStrategy"><option value="">All</option></select></label>
@@ -152,7 +199,7 @@
       <label>% FYs &gt; 12% (&ge;) <input id="pFyMin" type="number" min="0" max="100" step="5" placeholder="e.g. 60" /></label>
     </div>
     <div class="table-wrap">
-      <table style="min-width:1560px;">
+      <table style="min-width:1580px;">
         <thead><tr id="portHead"></tr></thead>
         <tbody id="portBody"></tbody>
       </table>
@@ -160,13 +207,24 @@
   </section>
 </div>
 
-<div class="drawer hidden" id="drawer">
-  <div style="display:flex;justify-content:space-between;align-items:center;">
-    <strong id="drTitle">Stock</strong>
-    <button id="drClose" type="button">✕</button>
+<!-- STOCK DETAIL MODAL -->
+<div class="modal-backdrop hidden" id="detailBackdrop">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <strong id="drTitle" style="font-size:17px;">Stock</strong>
+          <button id="drTrackBtn" class="track-btn" type="button" title="Toggle Track">☆</button>
+        </div>
+        <div class="meta" id="drSub"></div>
+      </div>
+      <button id="drClose" type="button">✕ Close</button>
+    </div>
+    <div id="drChart"></div>
+    <div class="detail-grid" id="drGrid"></div>
+    <div style="margin-top:10px;font-size:11px;color:var(--muted);">FY Returns</div>
+    <div class="fy-row" id="drFy"></div>
   </div>
-  <div class="meta" id="drSub"></div>
-  <div class="drawer-grid" id="drGrid"></div>
 </div>
 
 <script>
@@ -176,6 +234,32 @@ const fmtNum = (v, d = 0) => (v == null || Number.isNaN(v)) ? "—" : (d ? DEC_I
 const fmtPct = (v) => (v == null || Number.isNaN(v)) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
 const signCls = (v) => (v == null || v === 0) ? "" : (v > 0 ? "pos" : "neg");
 const normSym = (s) => String(s || "").trim().toUpperCase().replace(/\.NS$|\.BO$/i, "");
+
+const TRACK_KEY = "niftypulse_tracked_v1";
+let tracked = new Set(JSON.parse(localStorage.getItem(TRACK_KEY) || "[]"));
+
+function saveTracked() {
+  localStorage.setItem(TRACK_KEY, JSON.stringify([...tracked]));
+}
+
+function toggleTrack(sym) {
+  const s = normSym(sym);
+  if (!s) return;
+  if (tracked.has(s)) tracked.delete(s);
+  else tracked.add(s);
+  saveTracked();
+  renderScreener();
+  renderPortfolio();
+  if (activeDetailSym === s) syncModalTrackBtn();
+}
+
+function prevWorkingDayIso(base = new Date()) {
+  const d = new Date(Date.UTC(base.getFullYear(), base.getMonth(), base.getDate()));
+  do {
+    d.setUTCDate(d.getUTCDate() - 1);
+  } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  return d.toISOString().slice(0, 10);
+}
 
 function calcFyPct(fyReturns) {
   if (!fyReturns || typeof fyReturns !== "object") return null;
@@ -201,25 +285,40 @@ function parseDate(raw) {
   return isNaN(dt) ? null : dt;
 }
 
-function fmtShortDate(dt) {
-  if (!dt) return "Prev WD";
+function fmtShortDate(isoOrDt) {
+  const dt = isoOrDt instanceof Date ? isoOrDt : parseDate(isoOrDt);
+  if (!dt) return "—";
   const m = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   return `${String(dt.getUTCDate()).padStart(2,"0")}${m[dt.getUTCMonth()]}${String(dt.getUTCFullYear()).slice(-2)}`;
 }
 
-function findRefClose(history, dt) {
-  if (!Array.isArray(history) || history.length < 2) return { px: null, label: "Prev WD" };
-  if (!dt) {
-    const p = history[history.length - 2];
-    return { px: Number(p[1]), label: p[0] };
+function findRefClose(history, targetIso) {
+  if (!Array.isArray(history) || history.length < 1) return { px: null, label: "—" };
+  if (targetIso) {
+    let best = null;
+    for (const row of history) {
+      if (String(row[0] || "") <= targetIso) best = row;
+    }
+    if (best) return { px: Number(best[1]), label: fmtShortDate(best[0]) };
   }
-  const target = dt.toISOString().slice(0, 10);
-  let best = null;
-  for (const row of history) {
-    if (String(row[0] || "") <= target) best = row;
-  }
-  const chosen = best || history[history.length - 2];
-  return { px: Number(chosen[1]), label: chosen[0] };
+  const fallback = history.length >= 2 ? history[history.length - 2] : history[history.length - 1];
+  return { px: Number(fallback[1]), label: fmtShortDate(fallback[0]) };
+}
+
+function normalizeMcapCategories(list) {
+  const withCap = list
+    .filter((s) => s.mcapCr != null && Number(s.mcapCr) > 0)
+    .sort((a, b) => Number(b.mcapCr) - Number(a.mcapCr));
+  const rankMap = new Map();
+  withCap.forEach((s, idx) => {
+    const r = idx + 1;
+    const cat = r <= 100 ? "Large Cap" : r <= 250 ? "Mid Cap" : r <= 500 ? "Small Cap" : "Micro Cap";
+    rankMap.set(normSym(s.symbol), { rank: r, cap: cat });
+  });
+  return list.map((s) => {
+    const fix = rankMap.get(normSym(s.symbol));
+    return fix ? { ...s, mcapRank: fix.rank, cap: fix.cap } : { ...s, mcapRank: null, cap: s.cap || "—" };
+  });
 }
 
 let stocks = [];
@@ -229,10 +328,12 @@ let portRows = [];
 let scrSort = { key: "mcapCr", dir: -1 };
 let portSort = { key: "value", dir: -1 };
 let fontPx = 13;
+let activeDetailSym = null;
 
+// Name column removed
 const SCR_COLS = [
+  { key: "track", label: "★" },
   { key: "symbol", label: "Ticker" },
-  { key: "name", label: "Name" },
   { key: "sector", label: "Sector" },
   { key: "cap", label: "MCap Cat" },
   { key: "mcapCr", label: "MCap ₹Cr" },
@@ -248,9 +349,10 @@ const SCR_COLS = [
 ];
 
 const PORT_COLS = [
+  { key: "track", label: "★" },
   { key: "symbol", label: "Ticker" },
   { key: "strategy", label: "Strategy" },
-  { key: "refDateLabel", label: "Ref Date" },
+  { key: "refDateLabel", label: "Prev Date" },
   { key: "qty", label: "Qty" },
   { key: "cost", label: "Cost" },
   { key: "cmp", label: "CMP" },
@@ -274,21 +376,61 @@ const PORT_COLS = [
   { key: "sector", label: "Sector" }
 ];
 
-function openDrawer(sym) {
-  const s = stocksMap.get(normSym(sym));
+function syncModalTrackBtn() {
+  const btn = document.getElementById("drTrackBtn");
+  const isOn = activeDetailSym && tracked.has(activeDetailSym);
+  btn.textContent = isOn ? "★" : "☆";
+  btn.classList.toggle("on", !!isOn);
+}
+
+function buildSparkSvg(history) {
+  if (!Array.isArray(history) || history.length < 2) return "";
+  const pts = history.slice(-180).map((r) => Number(r[1])).filter((n) => !Number.isNaN(n));
+  if (pts.length < 2) return "";
+  const min = Math.min(...pts), max = Math.max(...pts);
+  const span = max - min || 1;
+  const w = 700, h = 130, pad = 10;
+  const coords = pts.map((v, i) => {
+    const x = pad + (i / (pts.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((v - min) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  const stroke = pts[pts.length - 1] >= pts[0] ? "#22c55e" : "#ef4444";
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    <polyline fill="none" stroke="${stroke}" stroke-width="2.2" points="${coords}" />
+  </svg>`;
+}
+
+function openDetailModal(sym) {
+  const key = normSym(sym);
+  const s = stocksMap.get(key);
   if (!s) return;
-  document.getElementById("drTitle").textContent = `${s.symbol} — ${s.name || ""}`;
-  document.getElementById("drSub").textContent = `${s.sector || "—"} · ${s.cap || "—"} · As of ${s.priceAsOf || "—"}`;
+  activeDetailSym = key;
+  syncModalTrackBtn();
+
+  document.getElementById("drTitle").textContent = `${s.symbol}${s.name ? " — " + s.name : ""}`;
+  document.getElementById("drSub").textContent = `${s.sector || "—"} · ${s.cap || "—"}${s.mcapRank ? " (#" + s.mcapRank + ")" : ""} · As of ${s.priceAsOf || "—"}`;
+  document.getElementById("drChart").innerHTML = buildSparkSvg(s.history);
+
   const fyPct = calcFyPct(s.fyReturns);
   document.getElementById("drGrid").innerHTML = [
     ["CMP", `₹${fmtNum(s.cmp, 2)}`],
-    ["MCap", `₹${fmtNum(s.mcapCr)} Cr`],
-    ["DMAs (20/50/200)", `${fmtNum(s.dma20)} / ${fmtNum(s.dma50)} / ${fmtNum(s.dma200)}`],
-    ["52W High / Ups", `${fmtNum(s.high52w)} (${fmtPct(s.upside52wPct)})`],
+    ["MCap (₹ Cr)", fmtNum(s.mcapCr)],
+    ["20 / 50 DMA", `${fmtNum(s.dma20)} / ${fmtNum(s.dma50)}`],
+    ["100 / 200 DMA", `${fmtNum(s.dma100)} / ${fmtNum(s.dma200)}`],
+    ["52W High / % Ups", `${fmtNum(s.high52w)} (${fmtPct(s.upside52wPct)})`],
+    ["ATH", fmtNum(s.ath)],
     ["3Y / 5Y CAGR", `${fmtPct(s.cagr3y)} / ${fmtPct(s.cagr5y)}`],
-    ["% FY > 12%", fyPct == null ? "—" : `${fyPct.toFixed(0)}%`]
-  ].map(([k,v]) => `<div><span class="muted">${k}:</span> <strong>${v}</strong></div>`).join("");
-  document.getElementById("drawer").classList.remove("hidden");
+    ["PE / ROE / ROCE", `${s.pe ?? "—"} / ${s.roe ?? "—"} / ${s.roce ?? "—"}`],
+    ["% FYs > 12%", fyPct == null ? "—" : `${fyPct.toFixed(0)}%`]
+  ].map(([k, v]) => `<div class="detail-card"><div class="lbl">${k}</div><div class="val">${v}</div></div>`).join("");
+
+  const fyEntries = s.fyReturns && typeof s.fyReturns === "object" ? Object.entries(s.fyReturns).sort() : [];
+  document.getElementById("drFy").innerHTML = fyEntries.length
+    ? fyEntries.map(([fy, val]) => `<span class="pill ${signCls(Number(val))}">${fy}: ${fmtPct(Number(val))}</span>`).join("")
+    : `<span class="muted">No FY return history</span>`;
+
+  document.getElementById("detailBackdrop").classList.remove("hidden");
 }
 
 function populateSelect(id, values) {
@@ -303,36 +445,42 @@ function renderScreener() {
   const q = document.getElementById("sQuery").value.trim().toLowerCase();
   const sec = document.getElementById("sSector").value;
   const cap = document.getElementById("sCap").value;
+  const trk = document.getElementById("sTrack").value;
   const dma = document.getElementById("sDma").value;
   const c3 = parseFloat(document.getElementById("sCagr3").value);
   const fyMin = parseFloat(document.getElementById("sFy").value);
 
-  const list = stocks.map((s) => ({ ...s, fyPct: calcFyPct(s.fyReturns) })).filter((s) => {
-    if (q && !`${s.symbol} ${s.name || ""}`.toLowerCase().includes(q)) return false;
-    if (sec && s.sector !== sec) return false;
-    if (cap && s.cap !== cap) return false;
-    if (dma === "20" && !s.aboveDma20) return false;
-    if (dma === "50" && !s.aboveDma50) return false;
-    if (dma === "200" && !s.aboveDma200) return false;
-    if (!Number.isNaN(c3) && !(s.cagr3y != null && s.cagr3y > c3)) return false;
-    if (!Number.isNaN(fyMin) && !(s.fyPct != null && s.fyPct >= fyMin)) return false;
-    return true;
-  }).sort((a, b) => {
-    const av = a[scrSort.key], bv = b[scrSort.key];
-    if (av == null && bv == null) return 0;
-    if (av == null) return 1;
-    if (bv == null) return -1;
-    return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * scrSort.dir;
-  });
+  const list = stocks
+    .map((s) => ({ ...s, fyPct: calcFyPct(s.fyReturns), track: tracked.has(normSym(s.symbol)) ? 1 : 0 }))
+    .filter((s) => {
+      if (q && !String(s.symbol || "").toLowerCase().includes(q)) return false;
+      if (sec && s.sector !== sec) return false;
+      if (cap && s.cap !== cap) return false;
+      if (trk === "tracked" && !s.track) return false;
+      if (dma === "20" && !s.aboveDma20) return false;
+      if (dma === "50" && !s.aboveDma50) return false;
+      if (dma === "200" && !s.aboveDma200) return false;
+      if (!Number.isNaN(c3) && !(s.cagr3y != null && s.cagr3y > c3)) return false;
+      if (!Number.isNaN(fyMin) && !(s.fyPct != null && s.fyPct >= fyMin)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const av = a[scrSort.key], bv = b[scrSort.key];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * scrSort.dir;
+    });
 
   document.getElementById("scrKpis").innerHTML = `
-    <div class="kpi"><div class="lbl">Universe Shown</div><div class="val">${fmtNum(list.length)}</div></div>
-    <div class="kpi"><div class="lbl">Above 200 DMA</div><div class="val">${fmtNum(list.filter(s=>s.aboveDma200).length)}</div></div>
-    <div class="kpi"><div class="lbl">3Y CAGR &gt; 15%</div><div class="val">${fmtNum(list.filter(s=>(s.cagr3y??-99)>15).length)}</div></div>
+    <div class="kpi"><div class="lbl">Shown</div><div class="val">${fmtNum(list.length)}</div></div>
+    <div class="kpi"><div class="lbl">Tracked</div><div class="val">${fmtNum(tracked.size)}</div></div>
+    <div class="kpi"><div class="lbl">Above 200 DMA</div><div class="val">${fmtNum(list.filter((s) => s.aboveDma200).length)}</div></div>
+    <div class="kpi"><div class="lbl">3Y CAGR &gt; 15%</div><div class="val">${fmtNum(list.filter((s) => (s.cagr3y ?? -99) > 15).length)}</div></div>
   `;
 
   document.getElementById("scrHead").innerHTML = SCR_COLS.map((c) =>
-    `<th data-k="${c.key}">${c.label}${scrSort.key===c.key?(scrSort.dir>0?" ▲":" ▼"):""}</th>`
+    `<th data-k="${c.key}">${c.label}${scrSort.key === c.key ? (scrSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`
   ).join("");
   document.querySelectorAll("#scrHead th").forEach((th) => th.onclick = () => {
     const k = th.dataset.k;
@@ -340,44 +488,51 @@ function renderScreener() {
     renderScreener();
   });
 
-  document.getElementById("scrBody").innerHTML = list.slice(0, 400).map((s) => `
-    <tr onclick="openDrawer('${s.symbol}')" style="cursor:pointer;">
-      <td><strong>${s.symbol}</strong></td>
-      <td class="muted">${s.name || "—"}</td>
-      <td>${s.sector || "—"}</td>
-      <td>${s.cap || "—"}</td>
-      <td>${fmtNum(s.mcapCr)}</td>
-      <td>${fmtNum(s.cmp, 2)}</td>
-      <td>${fmtNum(s.dma200)}</td>
-      <td>${fmtNum(s.high52w)}</td>
-      <td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
-      <td class="${signCls(s.cagr3y)}">${fmtPct(s.cagr3y)}</td>
-      <td class="${signCls(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
-      <td>${s.fyPct == null ? "—" : `${s.fyPct.toFixed(0)}%`}</td>
-      <td>${s.pe == null ? "—" : s.pe.toFixed(1)}</td>
-      <td>${s.roe == null ? "—" : s.roe.toFixed(1)}</td>
-    </tr>
-  `).join("");
+  document.getElementById("scrBody").innerHTML = list.slice(0, 500).map((s) => {
+    const sym = normSym(s.symbol);
+    const on = tracked.has(sym);
+    return `
+      <tr>
+        <td><button type="button" class="track-btn ${on ? "on" : ""}" data-track="${sym}" title="Track">${on ? "★" : "☆"}</button></td>
+        <td><span class="ticker-link" data-open="${sym}">${sym}</span></td>
+        <td>${s.sector || "—"}</td>
+        <td>${s.cap || "—"}</td>
+        <td>${fmtNum(s.mcapCr)}</td>
+        <td>${fmtNum(s.cmp, 2)}</td>
+        <td>${fmtNum(s.dma200)}</td>
+        <td>${fmtNum(s.high52w)}</td>
+        <td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
+        <td class="${signCls(s.cagr3y)}">${fmtPct(s.cagr3y)}</td>
+        <td class="${signCls(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
+        <td>${s.fyPct == null ? "—" : `${s.fyPct.toFixed(0)}%`}</td>
+        <td>${s.pe == null ? "—" : s.pe.toFixed(1)}</td>
+        <td>${s.roe == null ? "—" : s.roe.toFixed(1)}</td>
+      </tr>
+    `;
+  }).join("");
 }
 
 function computePortfolio() {
   const now = new Date();
+  const refIso = document.getElementById("pRefDate").value || prevWorkingDayIso();
+
   const draft = rawLots.map((lot) => {
     const sym = normSym(lot.symbol);
     const m = stocksMap.get(sym) || {};
     const qty = Number(lot.qty) || 0;
     const cost = Number(lot.cost) || 0;
     const cmp = m.cmp != null ? Number(m.cmp) : cost;
-    const dt = parseDate(lot.date);
-    const ref = findRefClose(m.history, dt);
+    const ref = findRefClose(m.history, refIso);
     const prevClose = ref.px != null ? ref.px : cmp;
     const value = qty * cmp;
     const costVal = qty * cost;
     const pl = value - costVal;
-    const yrs = dt ? (now - dt) / (365.25 * 86400 * 1000) : 0;
+    const lotDt = parseDate(lot.date);
+    const yrs = lotDt ? (now - lotDt) / (365.25 * 86400 * 1000) : 0;
     const holdingCagr = (yrs >= 0.25 && cost > 0 && cmp > 0) ? (Math.pow(cmp / cost, 1 / yrs) - 1) * 100 : null;
     return {
-      symbol: sym, strategy: lot.strategy || "Core", refDateLabel: fmtShortDate(dt),
+      track: tracked.has(sym) ? 1 : 0,
+      symbol: sym, strategy: lot.strategy || "Core", refDateLabel: ref.label,
       qty, cost, cmp, prevClose, value, costVal, pl,
       plPct: costVal > 0 ? (pl / costVal) * 100 : null,
       dayChgVal: (cmp - prevClose) * qty,
@@ -433,12 +588,12 @@ function renderPortfolio() {
   document.getElementById("portKpis").innerHTML = `
     <div class="kpi"><div class="lbl">Positions</div><div class="val">${rows.length}</div></div>
     <div class="kpi"><div class="lbl">Value</div><div class="val">₹${fmtNum(val)}</div></div>
-    <div class="kpi"><div class="lbl">Chg Val</div><div class="val ${signCls(dayChg)}">₹${fmtNum(dayChg)}</div></div>
-    <div class="kpi"><div class="lbl">P&amp;L</div><div class="val ${signCls(pnl)}">₹${fmtNum(pnl)} (${fmtPct(cost>0?(pnl/cost)*100:0)})</div></div>
+    <div class="kpi"><div class="lbl">Chg Val (vs Prev Px)</div><div class="val ${signCls(dayChg)}">₹${fmtNum(dayChg)}</div></div>
+    <div class="kpi"><div class="lbl">P&amp;L</div><div class="val ${signCls(pnl)}">₹${fmtNum(pnl)} (${fmtPct(cost > 0 ? (pnl / cost) * 100 : 0)})</div></div>
   `;
 
   document.getElementById("portHead").innerHTML = PORT_COLS.map((c) =>
-    `<th data-k="${c.key}">${c.label}${portSort.key===c.key?(portSort.dir>0?" ▲":" ▼"):""}</th>`
+    `<th data-k="${c.key}">${c.label}${portSort.key === c.key ? (portSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`
   ).join("");
   document.querySelectorAll("#portHead th").forEach((th) => th.onclick = () => {
     const k = th.dataset.k;
@@ -446,35 +601,53 @@ function renderPortfolio() {
     renderPortfolio();
   });
 
-  document.getElementById("portBody").innerHTML = rows.map((r) => `
-    <tr onclick="openDrawer('${r.symbol}')" style="cursor:pointer;">
-      <td><strong>${r.symbol}</strong></td>
-      <td><span class="pill">${r.strategy}</span></td>
-      <td class="muted">${r.refDateLabel}</td>
-      <td>${fmtNum(r.qty)}</td>
-      <td>${fmtNum(r.cost, 2)}</td>
-      <td>${fmtNum(r.cmp, 2)}</td>
-      <td>${fmtNum(r.prevClose, 2)}</td>
-      <td>${fmtNum(r.value)}</td>
-      <td>${r.weightPct.toFixed(1)}%</td>
-      <td class="${signCls(r.dayChgVal)}">${fmtNum(r.dayChgVal)}</td>
-      <td class="${signCls(r.pl)}">${fmtNum(r.pl)}</td>
-      <td class="${signCls(r.plPct)}">${fmtPct(r.plPct)}</td>
-      <td class="${signCls(r.holdingCagr)}">${fmtPct(r.holdingCagr)}</td>
-      <td class="${signCls(r.cagr3y)}">${fmtPct(r.cagr3y)}</td>
-      <td class="${signCls(r.cagr5y)}">${fmtPct(r.cagr5y)}</td>
-      <td>${r.fyPct == null ? "—" : `${r.fyPct.toFixed(0)}%`}</td>
-      <td>${fmtNum(r.dma200)}</td>
-      <td>${fmtNum(r.high52w)}</td>
-      <td class="${signCls(r.upside52wPct)}">${fmtPct(r.upside52wPct)}</td>
-      <td>${r.pe == null ? "—" : r.pe.toFixed(1)}</td>
-      <td>${r.roce == null ? "—" : r.roce.toFixed(1)}</td>
-      <td>${r.roe == null ? "—" : r.roe.toFixed(1)}</td>
-      <td>${r.cap}</td>
-      <td>${r.sector}</td>
-    </tr>
-  `).join("");
+  document.getElementById("portBody").innerHTML = rows.map((r) => {
+    const on = tracked.has(r.symbol);
+    return `
+      <tr>
+        <td><button type="button" class="track-btn ${on ? "on" : ""}" data-track="${r.symbol}" title="Track">${on ? "★" : "☆"}</button></td>
+        <td><span class="ticker-link" data-open="${r.symbol}">${r.symbol}</span></td>
+        <td><span class="pill">${r.strategy}</span></td>
+        <td class="muted">${r.refDateLabel}</td>
+        <td>${fmtNum(r.qty)}</td>
+        <td>${fmtNum(r.cost, 2)}</td>
+        <td>${fmtNum(r.cmp, 2)}</td>
+        <td>${fmtNum(r.prevClose, 2)}</td>
+        <td>${fmtNum(r.value)}</td>
+        <td>${r.weightPct.toFixed(1)}%</td>
+        <td class="${signCls(r.dayChgVal)}">${fmtNum(r.dayChgVal)}</td>
+        <td class="${signCls(r.pl)}">${fmtNum(r.pl)}</td>
+        <td class="${signCls(r.plPct)}">${fmtPct(r.plPct)}</td>
+        <td class="${signCls(r.holdingCagr)}">${fmtPct(r.holdingCagr)}</td>
+        <td class="${signCls(r.cagr3y)}">${fmtPct(r.cagr3y)}</td>
+        <td class="${signCls(r.cagr5y)}">${fmtPct(r.cagr5y)}</td>
+        <td>${r.fyPct == null ? "—" : `${r.fyPct.toFixed(0)}%`}</td>
+        <td>${fmtNum(r.dma200)}</td>
+        <td>${fmtNum(r.high52w)}</td>
+        <td class="${signCls(r.upside52wPct)}">${fmtPct(r.upside52wPct)}</td>
+        <td>${r.pe == null ? "—" : r.pe.toFixed(1)}</td>
+        <td>${r.roce == null ? "—" : r.roce.toFixed(1)}</td>
+        <td>${r.roe == null ? "—" : r.roe.toFixed(1)}</td>
+        <td>${r.cap}</td>
+        <td>${r.sector}</td>
+      </tr>
+    `;
+  }).join("");
 }
+
+// Event delegation for ticker detail & track buttons across both tables
+document.addEventListener("click", (e) => {
+  const trk = e.target.closest("[data-track]");
+  if (trk) {
+    e.stopPropagation();
+    toggleTrack(trk.dataset.track);
+    return;
+  }
+  const open = e.target.closest("[data-open]");
+  if (open) {
+    openDetailModal(open.dataset.open);
+  }
+});
 
 function importSheetRows(rows) {
   rawLots = rows.map((row) => {
@@ -501,14 +674,27 @@ function setTab(which) {
 
 document.getElementById("tabScreener").onclick = () => setTab("screener");
 document.getElementById("tabPortfolio").onclick = () => setTab("portfolio");
-document.getElementById("drClose").onclick = () => document.getElementById("drawer").classList.add("hidden");
+document.getElementById("drClose").onclick = () => document.getElementById("detailBackdrop").classList.add("hidden");
+document.getElementById("detailBackdrop").onclick = (e) => {
+  if (e.target.id === "detailBackdrop") document.getElementById("detailBackdrop").classList.add("hidden");
+};
+document.getElementById("drTrackBtn").onclick = () => activeDetailSym && toggleTrack(activeDetailSym);
+
 document.getElementById("themeBtn").onclick = () => {
   document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
 };
-document.getElementById("fontBtn").onclick = () => {
-  fontPx = fontPx >= 16 ? 12 : fontPx + 1;
+document.getElementById("fontDownBtn").onclick = () => {
+  fontPx = Math.max(10, fontPx - 1);
   document.documentElement.style.setProperty("--fs", `${fontPx}px`);
 };
+document.getElementById("fontUpBtn").onclick = () => {
+  fontPx = Math.min(18, fontPx + 1);
+  document.documentElement.style.setProperty("--fs", `${fontPx}px`);
+};
+
+document.getElementById("pRefDate").value = prevWorkingDayIso();
+document.getElementById("pRefDate").addEventListener("change", computePortfolio);
+
 document.getElementById("fileInput").onchange = async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -524,11 +710,11 @@ document.getElementById("sampleBtn").onclick = () => {
   ]);
 };
 
-for (const id of ["sQuery","sSector","sCap","sDma","sCagr3","sFy"]) {
+for (const id of ["sQuery", "sSector", "sCap", "sTrack", "sDma", "sCagr3", "sFy"]) {
   document.getElementById(id).addEventListener("input", renderScreener);
   document.getElementById(id).addEventListener("change", renderScreener);
 }
-for (const id of ["pSector","pCap","pStrategy","pDay","pPl","pCagrBasis","pCagrMin","pFyMin"]) {
+for (const id of ["pSector", "pCap", "pStrategy", "pDay", "pPl", "pCagrBasis", "pCagrMin", "pFyMin"]) {
   document.getElementById(id).addEventListener("input", renderPortfolio);
   document.getElementById(id).addEventListener("change", renderPortfolio);
 }
@@ -537,7 +723,7 @@ for (const id of ["pSector","pCap","pStrategy","pDay","pPl","pCagrBasis","pCagrM
   try {
     const res = await fetch("data/stocks.json", { cache: "no-store" });
     const data = await res.json();
-    stocks = Array.isArray(data.stocks) ? data.stocks : [];
+    stocks = normalizeMcapCategories(Array.isArray(data.stocks) ? data.stocks : []);
     stocksMap = new Map(stocks.map((s) => [normSym(s.symbol), s]));
     document.getElementById("feedMeta").textContent =
       `${stocks.length} stocks · Updated ${data.updatedAt || "—"} · USD/INR ${data.usdInr ?? "—"}`;
