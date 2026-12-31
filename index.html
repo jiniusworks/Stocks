@@ -31,7 +31,7 @@
     .nav, .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     button, select, input {
       background: var(--panel2); color: var(--text); border: 1px solid var(--border);
-      border-radius: 7px; padding: 5px 9px; font: inherit;
+      border-radius: 7px; padding: 5px 8px; font: inherit;
     }
     button { cursor: pointer; font-weight: 600; }
     button.active { background: var(--accent); color: #06131f; border-color: transparent; }
@@ -51,6 +51,18 @@
       gap: 7px; background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; padding: 8px; margin-bottom: 8px;
     }
+    /* Single-row, evenly spaced Portfolio filters */
+    .filters.single-row {
+      display: flex; flex-wrap: nowrap; align-items: flex-end;
+      gap: 6px; overflow-x: auto; padding: 7px 8px;
+    }
+    .filters.single-row label {
+      flex: 0 0 auto; min-width: 0; gap: 2px;
+    }
+    .filters.single-row input[type="date"] { width: 114px; padding: 4px 6px; font-size: 11px; }
+    .filters.single-row select { width: 104px; padding: 4px 6px; font-size: 11px; }
+    .filters.single-row select.basis { width: 116px; }
+    .filters.single-row input[type="number"] { width: 70px; padding: 4px 6px; font-size: 11px; }
     .filters label, .add-bar label {
       display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted);
     }
@@ -226,8 +238,8 @@
   <!-- PORTFOLIO VIEW -->
   <section id="viewPortfolio" class="hidden">
     <div class="kpis" id="portKpis"></div>
-    <div class="filters">
-      <label>Prev Px Ref Date <input id="pRefDate" type="date" /></label>
+    <div class="filters single-row">
+      <label>Prev Date <input id="pRefDate" type="date" /></label>
       <label>Sector <select id="pSector"><option value="">All</option></select></label>
       <label>MCap <select id="pCap"><option value="">All</option></select></label>
       <label>Strategy <select id="pStrategy"><option value="">All</option></select></label>
@@ -246,14 +258,14 @@
         </select>
       </label>
       <label>CAGR Basis
-        <select id="pCagrBasis">
+        <select id="pCagrBasis" class="basis">
           <option value="holdingCagr">Holding CAGR</option>
           <option value="cagr3y">3Y CAGR</option>
           <option value="cagr5y">5Y CAGR</option>
         </select>
       </label>
-      <label>CAGR &gt; (%) <input id="pCagrMin" type="number" step="1" placeholder="e.g. 15" /></label>
-      <label>% FYs &gt; 12% (&ge;) <input id="pFyMin" type="number" min="0" max="100" step="5" placeholder="e.g. 60" /></label>
+      <label>CAGR &gt;% <input id="pCagrMin" type="number" step="1" placeholder="15" /></label>
+      <label>FY&gt;12% &ge; <input id="pFyMin" type="number" min="0" max="100" step="5" placeholder="60" /></label>
     </div>
 
     <div class="add-bar">
