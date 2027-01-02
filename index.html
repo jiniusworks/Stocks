@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>NiftyPulse — Screener, Tracker &amp; Portfolio</title>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root {
       --bg: #0b0f17; --panel: #121826; --panel2: #182235; --text: #e6edf7;
@@ -21,6 +22,26 @@
       font: var(--fs)/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
     }
     .wrap { max-width: 1560px; margin: 0 auto; padding: 10px; }
+
+    /* Auth Gate */
+    .auth-gate {
+      min-height: 92vh; display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .auth-card {
+      width: min(440px, 100%); background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .auth-card h1 { margin: 0; font-size: 20px; }
+    .auth-error {
+      background: rgba(239,68,68,.14); border: 1px solid rgba(239,68,68,.45);
+      color: #fca5a5; border-radius: 8px; padding: 8px 10px; font-size: 12px;
+    }
+    .user-chip {
+      display: flex; align-items: center; gap: 7px; background: var(--panel2);
+      border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px 2px 3px; font-size: 11px;
+    }
+    .user-chip img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+
     .topbar {
       display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
       justify-content: space-between; background: var(--panel);
@@ -51,14 +72,11 @@
       gap: 7px; background: var(--panel); border: 1px solid var(--border);
       border-radius: 9px; padding: 8px; margin-bottom: 8px;
     }
-    /* Single-row, evenly spaced Portfolio filters */
     .filters.single-row {
       display: flex; flex-wrap: nowrap; align-items: flex-end;
       gap: 6px; overflow-x: auto; padding: 7px 8px;
     }
-    .filters.single-row label {
-      flex: 0 0 auto; min-width: 0; gap: 2px;
-    }
+    .filters.single-row label { flex: 0 0 auto; min-width: 0; gap: 2px; }
     .filters.single-row input[type="date"] { width: 114px; padding: 4px 6px; font-size: 11px; }
     .filters.single-row select { width: 104px; padding: 4px 6px; font-size: 11px; }
     .filters.single-row select.basis { width: 116px; }
@@ -147,7 +165,25 @@
   </style>
 </head>
 <body>
-<div class="wrap">
+
+<!-- GMAIL / GOOGLE IDENTITY AUTH GATE -->
+<section class="auth-gate" id="authGate">
+  <div class="auth-card">
+    <div class="brand">NiftyPulse</div>
+    <h1>Sign in with Gmail</h1>
+    <p class="meta" style="margin:0;font-size:12px;line-height:1.5;">
+      Authenticate with your verified Google/Gmail account to load your tracked stocks and portfolio session.
+    </p>
+    <div id="gsiBtnWrap"></div>
+    <div class="auth-error hidden" id="authError"></div>
+    <div class="meta" id="authConfigHint">
+      Set <code>GOOGLE_CLIENT_ID</code> and (optionally) <code>ALLOWED_GMAILS</code> in the script below.
+    </div>
+  </div>
+</section>
+
+<!-- MAIN APP -->
+<div class="wrap hidden" id="appShell">
   <div class="topbar">
     <div>
       <div class="brand">NiftyPulse</div>
@@ -159,6 +195,11 @@
       <button id="tabPortfolio" type="button">Portfolio</button>
     </div>
     <div class="controls">
+      <div class="user-chip" id="userChip">
+        <img id="userAvatar" alt="" />
+        <span id="userEmail"></span>
+      </div>
+      <button id="signOutBtn" type="button">Sign out</button>
       <label class="pill" style="cursor:pointer;">
         Import .xls/.xlsx/.csv
         <input type="file" id="fileInput" accept=".xls,.xlsx,.csv" hidden />
@@ -339,6 +380,118 @@
 </div>
 
 <script>
+// === GMAIL / GOOGLE IDENTITY AUTH CONFIG ===
+const GOOGLE_CLIENT_ID = "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com";
+// Optional lowercase allowlist; leave empty [] to allow any verified @gmail.com / @googlemail.com account
+const ALLOWED_GMAILS = [];
+const SESSION_KEY = "niftypulse_google_session_v1";
+
+let currentUser = null; // { email, name, picture, exp }
+let appInitialized = false;
+
+function decodeJwtPayload(jwt) {
+  const parts = String(jwt || "").split(".");
+  if (parts.length !== 3) throw new Error("Malformed ID token");
+  const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+  const json = atob(base64.padEnd(base64.length + ((4 - base64.length % 4) % 4), "="));
+  return JSON.parse(json);
+}
+
+function isGmailAddress(email) {
+  return /@(gmail|googlemail)\.com$/i.test(String(email || "").trim());
+}
+
+function showAuthError(msg) {
+  const el = document.getElementById("authError");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function clearAuthError() {
+  document.getElementById("authError").classList.add("hidden");
+}
+
+function applyAuthenticatedSession(session) {
+  currentUser = session;
+  document.getElementById("authGate").classList.add("hidden");
+  document.getElementById("appShell").classList.remove("hidden");
+  document.getElementById("userEmail").textContent = session.email;
+  const av = document.getElementById("userAvatar");
+  if (session.picture) { av.src = session.picture; av.style.display = ""; }
+  else av.style.display = "none";
+
+  tracked = loadTrackedForUser(session.email);
+  updateTrackerBadge();
+
+  if (!appInitialized) {
+    appInitialized = true;
+    initAppData();
+  } else {
+    renderScreener();
+    renderTracker();
+    computePortfolio();
+  }
+}
+
+function handleCredentialResponse(response) {
+  clearAuthError();
+  try {
+    const p = decodeJwtPayload(response.credential);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!p.email_verified) return showAuthError("Google account email is not verified.");
+    if (typeof p.exp === "number" && p.exp <= nowSec) return showAuthError("Google session token expired. Try again.");
+    const email = String(p.email || "").toLowerCase();
+    if (!isGmailAddress(email)) return showAuthError("Please sign in with a Gmail (@gmail.com) account.");
+    if (ALLOWED_GMAILS.length && !ALLOWED_GMAILS.map((x) => x.toLowerCase()).includes(email)) {
+      return showAuthError(`${email} is not authorized for this dashboard.`);
+    }
+    const session = { email, name: p.name || email, picture: p.picture || "", exp: p.exp || (nowSec + 3600) };
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    applyAuthenticatedSession(session);
+  } catch (err) {
+    showAuthError(`Sign-in verification failed: ${err.message}`);
+  }
+}
+
+function signOutGmail() {
+  sessionStorage.removeItem(SESSION_KEY);
+  if (window.google?.accounts?.id) {
+    if (currentUser?.email) window.google.accounts.id.revoke(currentUser.email, () => {});
+    window.google.accounts.id.disableAutoSelect();
+  }
+  currentUser = null;
+  document.getElementById("appShell").classList.add("hidden");
+  document.getElementById("authGate").classList.remove("hidden");
+}
+
+function initGoogleAuth() {
+  if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID.startsWith("YOUR_")) {
+    showAuthError("Configure GOOGLE_CLIENT_ID in index.html to enable Sign in with Google.");
+    return;
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (saved?.email && saved.exp > nowSec && isGmailAddress(saved.email)) {
+      applyAuthenticatedSession(saved);
+    }
+  } catch (_) {}
+
+  const mount = () => {
+    if (!window.google?.accounts?.id) return setTimeout(mount, 150);
+    window.google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: handleCredentialResponse,
+      auto_select: false
+    });
+    window.google.accounts.id.renderButton(document.getElementById("gsiBtnWrap"), {
+      theme: "outline", size: "large", text: "signin_with", shape: "pill", width: 320
+    });
+  };
+  mount();
+}
+
+// === DASHBOARD LOGIC ===
 const INT_IN = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
 const DEC_IN = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtNum = (v, d = 0) => (v == null || Number.isNaN(v)) ? "—" : (d ? DEC_IN.format(v) : INT_IN.format(Math.round(v)));
@@ -352,12 +505,20 @@ const SAMPLE_ROWS = [
   { Strategy: "Satellite", "Stock Ticker": "MTARTECH", Quantity: 100, Cost: 1650, Date: "2025-01-15" }
 ];
 
-const TRACK_KEY = "niftypulse_tracked_v1";
-let tracked = new Set(JSON.parse(localStorage.getItem(TRACK_KEY) || "[]"));
-
-function saveTracked() {
-  localStorage.setItem(TRACK_KEY, JSON.stringify([...tracked]));
+let tracked = new Set();
+function trackKeyForUser(email) { return `niftypulse_tracked_v1:${String(email || "anon").toLowerCase()}`; }
+function loadTrackedForUser(email) {
+  try { return new Set(JSON.parse(localStorage.getItem(trackKeyForUser(email)) || "[]")); }
+  catch (_) { return new Set(); }
+}
+function updateTrackerBadge() {
   document.getElementById("trackerCount").textContent = String(tracked.size);
+}
+function saveTracked() {
+  if (currentUser?.email) {
+    localStorage.setItem(trackKeyForUser(currentUser.email), JSON.stringify([...tracked]));
+  }
+  updateTrackerBadge();
 }
 
 function toggleTrack(sym) {
@@ -464,16 +625,10 @@ function normalizeMcapCategories(list) {
   });
 }
 
-let stocks = [];
-let stocksMap = new Map();
-let feedMetaInfo = { updatedAt: "—", usdInr: "—", marketOpen: false };
-let rawLots = [];
-let portRows = [];
-let scrSort = { key: "mcapCr", dir: -1 };
-let trkSort = { key: "dayChgPct", dir: -1 };
-let portSort = { key: "value", dir: -1 };
-let fontPx = 13;
-let activeDetailSym = null;
+let stocks = [], stocksMap = new Map(), feedMetaInfo = { updatedAt: "—", usdInr: "—", marketOpen: false };
+let rawLots = [], portRows = [];
+let scrSort = { key: "mcapCr", dir: -1 }, trkSort = { key: "dayChgPct", dir: -1 }, portSort = { key: "value", dir: -1 };
+let fontPx = 13, activeDetailSym = null;
 
 const SCR_COLS = [
   { key: "track", label: "★" }, { key: "symbol", label: "Ticker" }, { key: "sector", label: "Sector" },
@@ -482,7 +637,6 @@ const SCR_COLS = [
   { key: "upside52wPct", label: "% Ups" }, { key: "cagr3y", label: "3Y CAGR" }, { key: "cagr5y", label: "5Y CAGR" },
   { key: "fyPct", label: "% FY>12%" }, { key: "pe", label: "PE" }, { key: "roe", label: "ROE" }
 ];
-
 const TRK_COLS = [
   { key: "track", label: "★" }, { key: "symbol", label: "Ticker" }, { key: "sector", label: "Sector" },
   { key: "cap", label: "MCap Cat" }, { key: "cmp", label: "CMP" }, { key: "prevClose", label: "Prev Px" },
@@ -491,7 +645,6 @@ const TRK_COLS = [
   { key: "upside52wPct", label: "% Ups" }, { key: "cagr3y", label: "3Y CAGR" }, { key: "cagr5y", label: "5Y CAGR" },
   { key: "fyPct", label: "% FY>12%" }, { key: "pe", label: "PE" }, { key: "roe", label: "ROE" }
 ];
-
 const PORT_COLS = [
   { key: "del", label: "Del" }, { key: "track", label: "★" }, { key: "symbol", label: "Ticker" },
   { key: "strategy", label: "Strategy*" }, { key: "dateIso", label: "Date*" }, { key: "qty", label: "Qty*" },
@@ -525,26 +678,21 @@ function renderDetailChart() {
     document.getElementById("drPeriodChg").textContent = "";
     return;
   }
-
   const first = filtered[0], last = filtered[filtered.length - 1];
   const chgPct = first.px > 0 ? ((last.px - first.px) / first.px) * 100 : 0;
   document.getElementById("drPeriodChg").innerHTML =
     `Period: <span class="${signCls(chgPct)}">${fmtPct(chgPct)}</span> (${fmtShortDate(first.date)} → ${fmtShortDate(last.date)})`;
 
   const vals = filtered.map((d) => d.px);
-  const minP = Math.min(...vals), maxP = Math.max(...vals);
-  const span = maxP - minP || 1;
-  const midP = (minP + maxP) / 2;
-
+  const minP = Math.min(...vals), maxP = Math.max(...vals), span = maxP - minP || 1, midP = (minP + maxP) / 2;
   const W = 780, H = 220, padL = 64, padR = 16, padT = 16, padB = 30;
   const plotW = W - padL - padR, plotH = H - padT - padB;
-
   const xAt = (i) => padL + (i / (filtered.length - 1)) * plotW;
   const yAt = (p) => padT + (1 - (p - minP) / span) * plotH;
   const coords = filtered.map((d, i) => `${xAt(i).toFixed(1)},${yAt(d.px).toFixed(1)}`).join(" ");
   const stroke = last.px >= first.px ? "#22c55e" : "#ef4444";
-
   const midIdx = Math.floor(filtered.length / 2);
+
   document.getElementById("drChart").innerHTML = `
     <svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
       <line x1="${padL}" y1="${yAt(maxP).toFixed(1)}" x2="${W - padR}" y2="${yAt(maxP).toFixed(1)}" stroke="rgba(147,164,189,.22)" stroke-dasharray="3 3" />
@@ -576,8 +724,7 @@ function setChartRange(range) {
   else if (range === "3y") d.setUTCFullYear(d.getUTCFullYear() - 3);
   else {
     document.getElementById("drFromDate").value = String(hist[0][0] || "").slice(0, 10);
-    renderDetailChart();
-    return;
+    return renderDetailChart();
   }
   document.getElementById("drFromDate").value = d.toISOString().slice(0, 10);
   renderDetailChart();
@@ -589,11 +736,9 @@ function openDetailModal(sym) {
   if (!s) return;
   activeDetailSym = key;
   syncModalTrackBtn();
-
   document.getElementById("drTitle").textContent = `${s.symbol}${s.name ? " — " + s.name : ""}`;
   document.getElementById("drSub").textContent = `${s.sector || "—"} · ${s.cap || "—"}${s.mcapRank ? " (#" + s.mcapRank + ")" : ""} · CMP As Of ${s.priceAsOf || feedMetaInfo.updatedAt || "—"}`;
   setChartRange("6m");
-
   const fyPct = calcFyPct(s.fyReturns);
   document.getElementById("drGrid").innerHTML = [
     ["CMP", `₹${fmtNum(s.cmp, 2)}`], ["Prev Px / Chg", `${fmtNum(s.prevClose, 2)} (${fmtPct(s.dayChgPct)})`],
@@ -603,7 +748,6 @@ function openDetailModal(sym) {
     ["PE / ROE / ROCE", `${s.pe ?? "—"} / ${s.roe ?? "—"} / ${s.roce ?? "—"}`],
     ["% FYs > 12%", fyPct == null ? "—" : `${fyPct.toFixed(0)}%`]
   ].map(([k, v]) => `<div class="detail-card"><div class="lbl">${k}</div><div class="val">${v}</div></div>`).join("");
-
   const fyEntries = s.fyReturns && typeof s.fyReturns === "object" ? Object.entries(s.fyReturns).sort() : [];
   document.getElementById("drFy").innerHTML = fyEntries.length
     ? fyEntries.map(([fy, val]) => `<span class="pill ${signCls(Number(val))}">${fy}: ${fmtPct(Number(val))}</span>`).join("")
@@ -612,8 +756,7 @@ function openDetailModal(sym) {
 }
 
 function populateSelect(id, values) {
-  const el = document.getElementById(id);
-  const cur = el.value;
+  const el = document.getElementById(id), cur = el.value;
   const uniq = [...new Set(values.filter(Boolean))].sort();
   el.innerHTML = `<option value="">All</option>` + uniq.map((v) => `<option value="${v}">${v}</option>`).join("");
   el.value = uniq.includes(cur) ? cur : "";
@@ -621,12 +764,9 @@ function populateSelect(id, values) {
 
 function renderScreener() {
   const q = document.getElementById("sQuery").value.trim().toLowerCase();
-  const sec = document.getElementById("sSector").value;
-  const cap = document.getElementById("sCap").value;
-  const trk = document.getElementById("sTrack").value;
-  const dma = document.getElementById("sDma").value;
-  const c3 = parseFloat(document.getElementById("sCagr3").value);
-  const fyMin = parseFloat(document.getElementById("sFy").value);
+  const sec = document.getElementById("sSector").value, cap = document.getElementById("sCap").value;
+  const trk = document.getElementById("sTrack").value, dma = document.getElementById("sDma").value;
+  const c3 = parseFloat(document.getElementById("sCagr3").value), fyMin = parseFloat(document.getElementById("sFy").value);
 
   const list = stocks
     .map((s) => ({ ...s, fyPct: calcFyPct(s.fyReturns), track: tracked.has(normSym(s.symbol)) ? 1 : 0 }))
@@ -645,8 +785,7 @@ function renderScreener() {
     .sort((a, b) => {
       const av = a[scrSort.key], bv = b[scrSort.key];
       if (av == null && bv == null) return 0;
-      if (av == null) return 1;
-      if (bv == null) return -1;
+      if (av == null) return 1; if (bv == null) return -1;
       return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * scrSort.dir;
     });
 
@@ -656,33 +795,25 @@ function renderScreener() {
     <div class="kpi"><div class="lbl">Above 200 DMA</div><div class="val">${fmtNum(list.filter((s) => s.aboveDma200).length)}</div></div>
     <div class="kpi"><div class="lbl">3Y CAGR &gt; 15%</div><div class="val">${fmtNum(list.filter((s) => (s.cagr3y ?? -99) > 15).length)}</div></div>
   `;
-
-  document.getElementById("scrHead").innerHTML = SCR_COLS.map((c) =>
-    `<th data-k="${c.key}">${c.label}${scrSort.key === c.key ? (scrSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`
-  ).join("");
+  document.getElementById("scrHead").innerHTML = SCR_COLS.map((c) => `<th data-k="${c.key}">${c.label}${scrSort.key === c.key ? (scrSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
   document.querySelectorAll("#scrHead th").forEach((th) => th.onclick = () => {
     const k = th.dataset.k;
     scrSort = scrSort.key === k ? { key: k, dir: -scrSort.dir } : { key: k, dir: -1 };
     renderScreener();
   });
-
   document.getElementById("scrBody").innerHTML = list.slice(0, 500).map((s) => {
-    const sym = normSym(s.symbol);
-    const on = tracked.has(sym);
-    return `
-      <tr>
-        <td><button type="button" class="track-btn ${on ? "on" : ""}" data-track="${sym}">${on ? "★" : "☆"}</button></td>
-        <td><span class="ticker-link" data-open="${sym}">${sym}</span></td>
-        <td>${s.sector || "—"}</td><td>${s.cap || "—"}</td><td>${fmtNum(s.mcapCr)}</td>
-        <td>${fmtNum(s.cmp, 2)}</td><td class="${signCls(s.dayChgPct)}">${fmtPct(s.dayChgPct)}</td>
-        <td>${fmtNum(s.dma200)}</td><td>${fmtNum(s.high52w)}</td>
-        <td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
-        <td class="${signCls(s.cagr3y)}">${fmtPct(s.cagr3y)}</td>
-        <td class="${signCls(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
-        <td>${s.fyPct == null ? "—" : `${s.fyPct.toFixed(0)}%`}</td>
-        <td>${s.pe == null ? "—" : s.pe.toFixed(1)}</td><td>${s.roe == null ? "—" : s.roe.toFixed(1)}</td>
-      </tr>
-    `;
+    const sym = normSym(s.symbol), on = tracked.has(sym);
+    return `<tr>
+      <td><button type="button" class="track-btn ${on ? "on" : ""}" data-track="${sym}">${on ? "★" : "☆"}</button></td>
+      <td><span class="ticker-link" data-open="${sym}">${sym}</span></td>
+      <td>${s.sector || "—"}</td><td>${s.cap || "—"}</td><td>${fmtNum(s.mcapCr)}</td>
+      <td>${fmtNum(s.cmp, 2)}</td><td class="${signCls(s.dayChgPct)}">${fmtPct(s.dayChgPct)}</td>
+      <td>${fmtNum(s.dma200)}</td><td>${fmtNum(s.high52w)}</td>
+      <td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
+      <td class="${signCls(s.cagr3y)}">${fmtPct(s.cagr3y)}</td><td class="${signCls(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
+      <td>${s.fyPct == null ? "—" : `${s.fyPct.toFixed(0)}%`}</td>
+      <td>${s.pe == null ? "—" : s.pe.toFixed(1)}</td><td>${s.roe == null ? "—" : s.roe.toFixed(1)}</td>
+    </tr>`;
   }).join("");
 }
 
@@ -690,10 +821,8 @@ function renderTracker() {
   const trackedStocks = stocks.filter((s) => tracked.has(normSym(s.symbol))).map((s) => ({ ...s, fyPct: calcFyPct(s.fyReturns), track: 1 }));
   populateSelect("tSector", trackedStocks.map((s) => s.sector));
   populateSelect("tCap", trackedStocks.map((s) => s.cap));
-  const sec = document.getElementById("tSector").value;
-  const cap = document.getElementById("tCap").value;
-  const day = document.getElementById("tDay").value;
-  const dma = document.getElementById("tDma").value;
+  const sec = document.getElementById("tSector").value, cap = document.getElementById("tCap").value;
+  const day = document.getElementById("tDay").value, dma = document.getElementById("tDma").value;
 
   const list = trackedStocks.filter((s) => {
     if (sec && s.sector !== sec) return false;
@@ -707,8 +836,7 @@ function renderTracker() {
   }).sort((a, b) => {
     const av = a[trkSort.key], bv = b[trkSort.key];
     if (av == null && bv == null) return 0;
-    if (av == null) return 1;
-    if (bv == null) return -1;
+    if (av == null) return 1; if (bv == null) return -1;
     return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * trkSort.dir;
   });
 
@@ -718,57 +846,42 @@ function renderTracker() {
     <div class="kpi"><div class="lbl">Losers</div><div class="val neg">${list.filter((s) => (s.dayChgPct ?? 0) < 0).length}</div></div>
     <div class="kpi"><div class="lbl">Above 200 DMA</div><div class="val">${list.filter((s) => s.aboveDma200).length}</div></div>
   `;
-
-  document.getElementById("trkHead").innerHTML = TRK_COLS.map((c) =>
-    `<th data-k="${c.key}">${c.label}${trkSort.key === c.key ? (trkSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`
-  ).join("");
+  document.getElementById("trkHead").innerHTML = TRK_COLS.map((c) => `<th data-k="${c.key}">${c.label}${trkSort.key === c.key ? (trkSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
   document.querySelectorAll("#trkHead th").forEach((th) => th.onclick = () => {
     const k = th.dataset.k;
     trkSort = trkSort.key === k ? { key: k, dir: -trkSort.dir } : { key: k, dir: -1 };
     renderTracker();
   });
-
   if (!list.length) {
     document.getElementById("trkBody").innerHTML = `<tr><td colspan="${TRK_COLS.length}" class="empty-note">No tracked stocks yet. Click ☆ on any row in Screener or Portfolio.</td></tr>`;
     return;
   }
-
   document.getElementById("trkBody").innerHTML = list.map((s) => {
     const sym = normSym(s.symbol);
-    return `
-      <tr>
-        <td><button type="button" class="track-btn on" data-track="${sym}">★</button></td>
-        <td><span class="ticker-link" data-open="${sym}">${sym}</span></td>
-        <td>${s.sector || "—"}</td><td>${s.cap || "—"}</td><td>${fmtNum(s.cmp, 2)}</td>
-        <td>${fmtNum(s.prevClose, 2)}</td><td class="${signCls(s.dayChgPct)}">${fmtPct(s.dayChgPct)}</td>
-        <td class="muted">${s.priceAsOf || feedMetaInfo.updatedAt || "—"}</td>
-        <td>${fmtNum(s.dma20)}</td><td>${fmtNum(s.dma50)}</td><td>${fmtNum(s.dma200)}</td>
-        <td>${fmtNum(s.high52w)}</td><td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
-        <td class="${signCls(s.cagr3y)}">${fmtPct(s.cagr3y)}</td><td class="${signCls(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
-        <td>${s.fyPct == null ? "—" : `${s.fyPct.toFixed(0)}%`}</td>
-        <td>${s.pe == null ? "—" : s.pe.toFixed(1)}</td><td>${s.roe == null ? "—" : s.roe.toFixed(1)}</td>
-      </tr>
-    `;
+    return `<tr>
+      <td><button type="button" class="track-btn on" data-track="${sym}">★</button></td>
+      <td><span class="ticker-link" data-open="${sym}">${sym}</span></td>
+      <td>${s.sector || "—"}</td><td>${s.cap || "—"}</td><td>${fmtNum(s.cmp, 2)}</td>
+      <td>${fmtNum(s.prevClose, 2)}</td><td class="${signCls(s.dayChgPct)}">${fmtPct(s.dayChgPct)}</td>
+      <td class="muted">${s.priceAsOf || feedMetaInfo.updatedAt || "—"}</td>
+      <td>${fmtNum(s.dma20)}</td><td>${fmtNum(s.dma50)}</td><td>${fmtNum(s.dma200)}</td>
+      <td>${fmtNum(s.high52w)}</td><td class="${signCls(s.upside52wPct)}">${fmtPct(s.upside52wPct)}</td>
+      <td class="${signCls(s.cagr3y)}">${fmtPct(s.cagr3y)}</td><td class="${signCls(s.cagr5y)}">${fmtPct(s.cagr5y)}</td>
+      <td>${s.fyPct == null ? "—" : `${s.fyPct.toFixed(0)}%`}</td>
+      <td>${s.pe == null ? "—" : s.pe.toFixed(1)}</td><td>${s.roe == null ? "—" : s.roe.toFixed(1)}</td>
+    </tr>`;
   }).join("");
 }
 
 function computePortfolio() {
-  const now = new Date();
-  const refIso = document.getElementById("pRefDate").value || prevWorkingDayIso();
-
+  const now = new Date(), refIso = document.getElementById("pRefDate").value || prevWorkingDayIso();
   const draft = rawLots.map((lot) => {
-    const sym = normSym(lot.symbol);
-    const m = stocksMap.get(sym) || {};
-    const qty = Number(lot.qty) || 0;
-    const cost = Number(lot.cost) || 0;
+    const sym = normSym(lot.symbol), m = stocksMap.get(sym) || {};
+    const qty = Number(lot.qty) || 0, cost = Number(lot.cost) || 0;
     const cmp = resolveLatestPrice(m) ?? cost;
-    const ref = resolvePrevClose(m, refIso);
-    const prevClose = ref.px != null ? ref.px : cmp;
-    const value = qty * cmp;
-    const costVal = qty * cost;
-    const pl = value - costVal;
-    const lotDt = parseDate(lot.date);
-    const dateIso = lotDt ? lotDt.toISOString().slice(0, 10) : "";
+    const ref = resolvePrevClose(m, refIso), prevClose = ref.px != null ? ref.px : cmp;
+    const value = qty * cmp, costVal = qty * cost, pl = value - costVal;
+    const lotDt = parseDate(lot.date), dateIso = lotDt ? lotDt.toISOString().slice(0, 10) : "";
     const yrs = lotDt ? (now - lotDt) / (365.25 * 86400 * 1000) : 0;
     const holdingCagr = (yrs >= 0.25 && cost > 0 && cmp > 0) ? (Math.pow(cmp / cost, 1 / yrs) - 1) * 100 : null;
     return {
@@ -793,14 +906,10 @@ function computePortfolio() {
 }
 
 function renderPortfolio() {
-  const sec = document.getElementById("pSector").value;
-  const cap = document.getElementById("pCap").value;
-  const strat = document.getElementById("pStrategy").value;
-  const day = document.getElementById("pDay").value;
-  const pl = document.getElementById("pPl").value;
-  const basis = document.getElementById("pCagrBasis").value;
-  const cMin = parseFloat(document.getElementById("pCagrMin").value);
-  const fyMin = parseFloat(document.getElementById("pFyMin").value);
+  const sec = document.getElementById("pSector").value, cap = document.getElementById("pCap").value;
+  const strat = document.getElementById("pStrategy").value, day = document.getElementById("pDay").value;
+  const pl = document.getElementById("pPl").value, basis = document.getElementById("pCagrBasis").value;
+  const cMin = parseFloat(document.getElementById("pCagrMin").value), fyMin = parseFloat(document.getElementById("pFyMin").value);
 
   const rows = portRows.filter((r) => {
     if (sec && r.sector !== sec) return false;
@@ -816,15 +925,12 @@ function renderPortfolio() {
   }).sort((a, b) => {
     const av = a[portSort.key], bv = b[portSort.key];
     if (av == null && bv == null) return 0;
-    if (av == null) return 1;
-    if (bv == null) return -1;
+    if (av == null) return 1; if (bv == null) return -1;
     return (typeof av === "string" ? av.localeCompare(bv) : av - bv) * portSort.dir;
   });
 
-  const val = rows.reduce((a, r) => a + r.value, 0);
-  const cost = rows.reduce((a, r) => a + r.costVal, 0);
-  const pnl = val - cost;
-  const dayChg = rows.reduce((a, r) => a + r.dayChgVal, 0);
+  const val = rows.reduce((a, r) => a + r.value, 0), cost = rows.reduce((a, r) => a + r.costVal, 0);
+  const pnl = val - cost, dayChg = rows.reduce((a, r) => a + r.dayChgVal, 0);
 
   document.getElementById("portKpis").innerHTML = `
     <div class="kpi"><div class="lbl">Lots</div><div class="val">${rows.length}</div></div>
@@ -832,48 +938,35 @@ function renderPortfolio() {
     <div class="kpi"><div class="lbl">Chg Val (vs Prev Px)</div><div class="val ${signCls(dayChg)}">₹${fmtNum(dayChg)}</div></div>
     <div class="kpi"><div class="lbl">P&amp;L</div><div class="val ${signCls(pnl)}">₹${fmtNum(pnl)} (${fmtPct(cost > 0 ? (pnl / cost) * 100 : 0)})</div></div>
   `;
-
-  document.getElementById("portHead").innerHTML = PORT_COLS.map((c) =>
-    `<th data-k="${c.key}">${c.label}${portSort.key === c.key ? (portSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`
-  ).join("");
+  document.getElementById("portHead").innerHTML = PORT_COLS.map((c) => `<th data-k="${c.key}">${c.label}${portSort.key === c.key ? (portSort.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
   document.querySelectorAll("#portHead th").forEach((th) => th.onclick = () => {
     const k = th.dataset.k;
     if (k === "del") return;
     portSort = portSort.key === k ? { key: k, dir: -portSort.dir } : { key: k, dir: -1 };
     renderPortfolio();
   });
-
   document.getElementById("portBody").innerHTML = rows.map((r) => {
     const on = tracked.has(r.symbol);
-    return `
-      <tr data-lot-id="${r.id}">
-        <td><button type="button" class="del-btn" data-del-lot="${r.id}" title="Delete row">✕</button></td>
-        <td><button type="button" class="track-btn ${on ? "on" : ""}" data-track="${r.symbol}">${on ? "★" : "☆"}</button></td>
-        <td><span class="ticker-link" data-open="${r.symbol}">${r.symbol}</span></td>
-        <td><input class="cell-inp" data-field="strategy" value="${r.strategy.replace(/"/g, "&quot;")}" /></td>
-        <td><input type="date" class="cell-inp date" data-field="date" value="${r.dateIso}" /></td>
-        <td><input type="number" step="any" class="cell-inp sm" data-field="qty" value="${r.qty}" /></td>
-        <td><input type="number" step="any" class="cell-inp sm" data-field="cost" value="${r.cost}" /></td>
-        <td>${fmtNum(r.cmp, 2)}</td>
-        <td>${fmtNum(r.prevClose, 2)}</td>
-        <td class="muted">${r.refDateLabel}</td>
-        <td>${fmtNum(r.value)}</td>
-        <td>${r.weightPct.toFixed(1)}%</td>
-        <td class="${signCls(r.dayChgVal)}">${fmtNum(r.dayChgVal)}</td>
-        <td class="${signCls(r.pl)}">${fmtNum(r.pl)}</td>
-        <td class="${signCls(r.plPct)}">${fmtPct(r.plPct)}</td>
-        <td class="${signCls(r.holdingCagr)}">${fmtPct(r.holdingCagr)}</td>
-        <td class="${signCls(r.cagr3y)}">${fmtPct(r.cagr3y)}</td>
-        <td class="${signCls(r.cagr5y)}">${fmtPct(r.cagr5y)}</td>
-        <td>${r.fyPct == null ? "—" : `${r.fyPct.toFixed(0)}%`}</td>
-        <td>${fmtNum(r.dma200)}</td><td>${fmtNum(r.high52w)}</td>
-        <td class="${signCls(r.upside52wPct)}">${fmtPct(r.upside52wPct)}</td>
-        <td>${r.pe == null ? "—" : r.pe.toFixed(1)}</td>
-        <td>${r.roce == null ? "—" : r.roce.toFixed(1)}</td>
-        <td>${r.roe == null ? "—" : r.roe.toFixed(1)}</td>
-        <td>${r.cap}</td><td>${r.sector}</td>
-      </tr>
-    `;
+    return `<tr data-lot-id="${r.id}">
+      <td><button type="button" class="del-btn" data-del-lot="${r.id}">✕</button></td>
+      <td><button type="button" class="track-btn ${on ? "on" : ""}" data-track="${r.symbol}">${on ? "★" : "☆"}</button></td>
+      <td><span class="ticker-link" data-open="${r.symbol}">${r.symbol}</span></td>
+      <td><input class="cell-inp" data-field="strategy" value="${r.strategy.replace(/"/g, "&quot;")}" /></td>
+      <td><input type="date" class="cell-inp date" data-field="date" value="${r.dateIso}" /></td>
+      <td><input type="number" step="any" class="cell-inp sm" data-field="qty" value="${r.qty}" /></td>
+      <td><input type="number" step="any" class="cell-inp sm" data-field="cost" value="${r.cost}" /></td>
+      <td>${fmtNum(r.cmp, 2)}</td><td>${fmtNum(r.prevClose, 2)}</td><td class="muted">${r.refDateLabel}</td>
+      <td>${fmtNum(r.value)}</td><td>${r.weightPct.toFixed(1)}%</td>
+      <td class="${signCls(r.dayChgVal)}">${fmtNum(r.dayChgVal)}</td>
+      <td class="${signCls(r.pl)}">${fmtNum(r.pl)}</td><td class="${signCls(r.plPct)}">${fmtPct(r.plPct)}</td>
+      <td class="${signCls(r.holdingCagr)}">${fmtPct(r.holdingCagr)}</td>
+      <td class="${signCls(r.cagr3y)}">${fmtPct(r.cagr3y)}</td><td class="${signCls(r.cagr5y)}">${fmtPct(r.cagr5y)}</td>
+      <td>${r.fyPct == null ? "—" : `${r.fyPct.toFixed(0)}%`}</td>
+      <td>${fmtNum(r.dma200)}</td><td>${fmtNum(r.high52w)}</td>
+      <td class="${signCls(r.upside52wPct)}">${fmtPct(r.upside52wPct)}</td>
+      <td>${r.pe == null ? "—" : r.pe.toFixed(1)}</td><td>${r.roce == null ? "—" : r.roce.toFixed(1)}</td>
+      <td>${r.roe == null ? "—" : r.roe.toFixed(1)}</td><td>${r.cap}</td><td>${r.sector}</td>
+    </tr>`;
   }).join("");
 }
 
@@ -881,102 +974,39 @@ function addPortfolioLot() {
   const statusEl = document.getElementById("addStatus");
   const sym = normSym(document.getElementById("addTicker").value);
   const strategy = document.getElementById("addStrategy").value.trim() || "Core";
-  const qty = Number(document.getElementById("addQty").value);
-  const cost = Number(document.getElementById("addCost").value);
+  const qty = Number(document.getElementById("addQty").value), cost = Number(document.getElementById("addCost").value);
   const date = toIsoDate(document.getElementById("addDate").value);
-
-  if (!sym) {
-    statusEl.textContent = "Enter a stock ticker.";
-    statusEl.className = "meta neg";
-    return;
-  }
-  if (!(qty > 0) || !(cost > 0)) {
-    statusEl.textContent = "Quantity and Cost must be greater than 0.";
-    statusEl.className = "meta neg";
-    return;
-  }
-
-  rawLots.push({
-    id: `lot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    strategy, symbol: sym, qty, cost, date
-  });
+  if (!sym) { statusEl.textContent = "Enter a stock ticker."; statusEl.className = "meta neg"; return; }
+  if (!(qty > 0) || !(cost > 0)) { statusEl.textContent = "Quantity and Cost must be > 0."; statusEl.className = "meta neg"; return; }
+  rawLots.push({ id: `lot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, strategy, symbol: sym, qty, cost, date });
   computePortfolio();
-
-  document.getElementById("addTicker").value = "";
-  document.getElementById("addQty").value = "";
-  document.getElementById("addCost").value = "";
-  document.getElementById("addDate").value = "";
+  document.getElementById("addTicker").value = ""; document.getElementById("addQty").value = "";
+  document.getElementById("addCost").value = ""; document.getElementById("addDate").value = "";
   document.getElementById("addTicker").focus();
-
-  const known = stocksMap.has(sym);
-  statusEl.textContent = known
-    ? `Added ${sym} (${qty} @ ₹${fmtNum(cost, 2)}).`
-    : `Added ${sym} (not in stocks.json; using cost fallback for CMP).`;
-  statusEl.className = known ? "meta pos" : "meta";
+  statusEl.textContent = `Added ${sym} (${qty} @ ₹${fmtNum(cost, 2)}).`;
+  statusEl.className = "meta pos";
 }
 
 function commitLotEdit(inputEl) {
   const tr = inputEl.closest("tr[data-lot-id]");
-  if (!tr) return;
-  const lot = rawLots.find((x) => x.id === tr.dataset.lotId);
+  const lot = rawLots.find((x) => x.id === tr?.dataset.lotId);
   if (!lot) return;
-  const field = inputEl.dataset.field;
-  if (field === "strategy") lot.strategy = inputEl.value.trim() || "Core";
-  else if (field === "date") lot.date = inputEl.value;
-  else if (field === "qty") lot.qty = Math.max(0, Number(inputEl.value) || 0);
-  else if (field === "cost") lot.cost = Math.max(0, Number(inputEl.value) || 0);
+  const f = inputEl.dataset.field;
+  if (f === "strategy") lot.strategy = inputEl.value.trim() || "Core";
+  else if (f === "date") lot.date = inputEl.value;
+  else if (f === "qty") lot.qty = Math.max(0, Number(inputEl.value) || 0);
+  else if (f === "cost") lot.cost = Math.max(0, Number(inputEl.value) || 0);
   computePortfolio();
 }
-
-document.getElementById("portBody").addEventListener("change", (e) => {
-  if (e.target.matches("[data-field]")) commitLotEdit(e.target);
-});
-document.getElementById("portBody").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.matches("[data-field]")) e.target.blur();
-});
-
-document.getElementById("addLotBtn").addEventListener("click", addPortfolioLot);
-for (const id of ["addStrategy", "addTicker", "addQty", "addCost", "addDate"]) {
-  document.getElementById(id).addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      addPortfolioLot();
-    }
-  });
-}
-
-document.addEventListener("click", (e) => {
-  const del = e.target.closest("[data-del-lot]");
-  if (del) {
-    rawLots = rawLots.filter((x) => x.id !== del.dataset.delLot);
-    computePortfolio();
-    return;
-  }
-  const trk = e.target.closest("[data-track]");
-  if (trk) {
-    e.stopPropagation();
-    toggleTrack(trk.dataset.track);
-    return;
-  }
-  const open = e.target.closest("[data-open]");
-  if (open) {
-    openDetailModal(open.dataset.open);
-    return;
-  }
-  const rng = e.target.closest("[data-range]");
-  if (rng) setChartRange(rng.dataset.range);
-});
 
 function importSheetRows(rows) {
   rawLots = rows.map((row, i) => {
     const m = {};
     for (const [k, v] of Object.entries(row)) m[String(k).toLowerCase().replace(/[^a-z0-9]/g, "")] = v;
     return {
-      id: `lot_${Date.now()}_${i}`,
-      strategy: m.strategy || "Core",
+      id: `lot_${Date.now()}_${i}`, strategy: m.strategy || "Core",
       symbol: m.stockticker || m.ticker || m.symbol || "",
-      qty: Number(m.quantity || m.qty || 0),
-      cost: Number(m.cost || m.avgcost || m.price || 0),
+      qty: Number(m.quantity || m.qty || 0), cost: Number(m.cost || m.avgcost || m.price || 0),
       date: toIsoDate(m.date || "")
     };
   }).filter((r) => normSym(r.symbol) && r.qty > 0);
@@ -985,29 +1015,19 @@ function importSheetRows(rows) {
 
 function downloadTemplateXlsx() {
   if (!window.XLSX) return;
-  const ws = XLSX.utils.json_to_sheet(SAMPLE_ROWS);
-  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(SAMPLE_ROWS), wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Holdings");
   XLSX.writeFile(wb, "portfolio_import_template.xlsx");
 }
-
 function downloadTemplateCsv() {
-  const header = "Strategy,Stock Ticker,Quantity,Cost,Date";
-  const lines = SAMPLE_ROWS.map((r) => [r.Strategy, r["Stock Ticker"], r.Quantity, r.Cost, r.Date].join(","));
-  const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = "portfolio_import_template.csv"; a.click();
-  URL.revokeObjectURL(url);
+  const lines = ["Strategy,Stock Ticker,Quantity,Cost,Date", ...SAMPLE_ROWS.map((r) => [r.Strategy, r["Stock Ticker"], r.Quantity, r.Cost, r.Date].join(","))];
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = "portfolio_import_template.csv"; a.click(); URL.revokeObjectURL(url);
 }
-
 function exportPortfolioXlsx() {
   if (!window.XLSX) return;
-  const out = rawLots.map((r) => ({
-    Strategy: r.strategy, "Stock Ticker": normSym(r.symbol),
-    Quantity: r.qty, Cost: r.cost, Date: r.date
-  }));
-  const ws = XLSX.utils.json_to_sheet(out);
+  const ws = XLSX.utils.json_to_sheet(rawLots.map((r) => ({ Strategy: r.strategy, "Stock Ticker": normSym(r.symbol), Quantity: r.qty, Cost: r.cost, Date: r.date })));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Portfolio");
   XLSX.writeFile(wb, "portfolio_updated.xlsx");
@@ -1022,34 +1042,22 @@ function setTab(which) {
   document.getElementById("tabPortfolio").classList.toggle("active", which === "portfolio");
 }
 
+document.getElementById("signOutBtn").onclick = signOutGmail;
 document.getElementById("tabScreener").onclick = () => setTab("screener");
 document.getElementById("tabTracker").onclick = () => setTab("tracker");
 document.getElementById("tabPortfolio").onclick = () => setTab("portfolio");
 document.getElementById("drClose").onclick = () => document.getElementById("detailBackdrop").classList.add("hidden");
-document.getElementById("detailBackdrop").onclick = (e) => {
-  if (e.target.id === "detailBackdrop") document.getElementById("detailBackdrop").classList.add("hidden");
-};
+document.getElementById("detailBackdrop").onclick = (e) => { if (e.target.id === "detailBackdrop") document.getElementById("detailBackdrop").classList.add("hidden"); };
 document.getElementById("drTrackBtn").onclick = () => activeDetailSym && toggleTrack(activeDetailSym);
 document.getElementById("drFromDate").addEventListener("change", renderDetailChart);
-
-document.getElementById("themeBtn").onclick = () => {
-  document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-};
-document.getElementById("fontDownBtn").onclick = () => {
-  fontPx = Math.max(10, fontPx - 1);
-  document.documentElement.style.setProperty("--fs", `${fontPx}px`);
-};
-document.getElementById("fontUpBtn").onclick = () => {
-  fontPx = Math.min(18, fontPx + 1);
-  document.documentElement.style.setProperty("--fs", `${fontPx}px`);
-};
-
+document.getElementById("themeBtn").onclick = () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; };
+document.getElementById("fontDownBtn").onclick = () => { fontPx = Math.max(10, fontPx - 1); document.documentElement.style.setProperty("--fs", `${fontPx}px`); };
+document.getElementById("fontUpBtn").onclick = () => { fontPx = Math.min(18, fontPx + 1); document.documentElement.style.setProperty("--fs", `${fontPx}px`); };
 document.getElementById("tplXlsxBtn").onclick = downloadTemplateXlsx;
 document.getElementById("tplCsvBtn").onclick = downloadTemplateCsv;
 document.getElementById("exportPortBtn").onclick = exportPortfolioXlsx;
 document.getElementById("pRefDate").value = prevWorkingDayIso();
 document.getElementById("pRefDate").addEventListener("change", computePortfolio);
-
 document.getElementById("fileInput").onchange = async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
@@ -1057,11 +1065,23 @@ document.getElementById("fileInput").onchange = async (e) => {
   importSheetRows(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" }));
   setTab("portfolio");
 };
-document.getElementById("sampleBtn").onclick = () => {
-  importSheetRows(SAMPLE_ROWS);
-  setTab("portfolio");
-};
-
+document.getElementById("sampleBtn").onclick = () => { importSheetRows(SAMPLE_ROWS); setTab("portfolio"); };
+document.getElementById("portBody").addEventListener("change", (e) => { if (e.target.matches("[data-field]")) commitLotEdit(e.target); });
+document.getElementById("portBody").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("[data-field]")) e.target.blur(); });
+document.getElementById("addLotBtn").addEventListener("click", addPortfolioLot);
+for (const id of ["addStrategy", "addTicker", "addQty", "addCost", "addDate"]) {
+  document.getElementById(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addPortfolioLot(); } });
+}
+document.addEventListener("click", (e) => {
+  const del = e.target.closest("[data-del-lot]");
+  if (del) { rawLots = rawLots.filter((x) => x.id !== del.dataset.delLot); computePortfolio(); return; }
+  const trk = e.target.closest("[data-track]");
+  if (trk) { e.stopPropagation(); toggleTrack(trk.dataset.track); return; }
+  const open = e.target.closest("[data-open]");
+  if (open) { openDetailModal(open.dataset.open); return; }
+  const rng = e.target.closest("[data-range]");
+  if (rng) setChartRange(rng.dataset.range);
+});
 for (const id of ["sQuery", "sSector", "sCap", "sTrack", "sDma", "sCagr3", "sFy"]) {
   document.getElementById(id).addEventListener("input", renderScreener);
   document.getElementById(id).addEventListener("change", renderScreener);
@@ -1075,16 +1095,11 @@ for (const id of ["pSector", "pCap", "pStrategy", "pDay", "pPl", "pCagrBasis", "
   document.getElementById(id).addEventListener("change", renderPortfolio);
 }
 
-(async function init() {
-  saveTracked();
+async function initAppData() {
   try {
     const res = await fetch("data/stocks.json", { cache: "no-store" });
     const data = await res.json();
-    feedMetaInfo = {
-      updatedAt: data.updatedAt || data.generatedAt || "—",
-      usdInr: data.usdInr ?? "—",
-      marketOpen: Boolean(data.marketOpen)
-    };
+    feedMetaInfo = { updatedAt: data.updatedAt || data.generatedAt || "—", usdInr: data.usdInr ?? "—", marketOpen: Boolean(data.marketOpen) };
     stocks = normalizeMcapCategories(Array.isArray(data.stocks) ? data.stocks : []);
     stocksMap = new Map(stocks.map((s) => [normSym(s.symbol), s]));
     document.getElementById("feedMeta").textContent =
@@ -1092,15 +1107,15 @@ for (const id of ["pSector", "pCap", "pStrategy", "pDay", "pPl", "pCagrBasis", "
   } catch (err) {
     document.getElementById("feedMeta").textContent = `Feed error: ${err.message}`;
   }
-  document.getElementById("tickerList").innerHTML = stocks
-    .map((s) => `<option value="${normSym(s.symbol)}"></option>`)
-    .join("");
+  document.getElementById("tickerList").innerHTML = stocks.map((s) => `<option value="${normSym(s.symbol)}"></option>`).join("");
   populateSelect("sSector", stocks.map((s) => s.sector));
   populateSelect("sCap", stocks.map((s) => s.cap));
   renderScreener();
   renderTracker();
   importSheetRows(SAMPLE_ROWS);
-})();
+}
+
+initGoogleAuth();
 </script>
 </body>
 </html>
